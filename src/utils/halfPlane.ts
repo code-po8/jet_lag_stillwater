@@ -115,6 +115,26 @@ export function perpendicularSegment(
 }
 
 /**
+ * Screen-space bearing of the `start`→`end` travel direction, in degrees
+ * clockwise from "up" — i.e. an SVG `rotate()` value (BUG-004).
+ *
+ * Screen-space, not geographic: longitudes converge, so a degree of longitude is
+ * shorter than a degree of latitude. We scale by cos(lat) to match what the map
+ * actually draws, otherwise the arrowhead would visibly skew off its own line.
+ *
+ * Returns null if start/end coincide — there is no direction to point.
+ */
+export function screenBearing(start: LatLng, end: LatLng): number | null {
+  const cosLat = Math.cos((start.lat * Math.PI) / 180)
+  const dx = (end.lng - start.lng) * M_PER_DEG_LAT * cosLat // east (screen +x)
+  const dy = (end.lat - start.lat) * M_PER_DEG_LAT // north (screen -y)
+  if (Math.hypot(dx, dy) === 0) return null
+  // atan2(east, north) gives clockwise-from-north, which is exactly the SVG
+  // rotation convention once "north" is "up".
+  return (Math.atan2(dx, dy) * 180) / Math.PI
+}
+
+/**
  * Which half-plane does `point` fall in, relative to the perpendicular through
  * `start` (normal = start→end)? Returns 'toward' if on the end side, 'away'
  * otherwise, or null if start/end coincide. Useful for tests and for a future
