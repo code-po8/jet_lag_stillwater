@@ -116,6 +116,26 @@ const thermometerAwaitingLine = computed(() => {
   return null
 })
 
+// End-game breach (BUG-006, issue #38). This lives here, not in MapPanel, which
+// is only mounted on the Map tab: a breach arriving while the player was on any
+// other tab used to be dropped entirely, and the round never ended.
+//
+// `immediate: true` matters just as much as the location. A plain watch() only
+// fires on CHANGE, so a breach already present when this view mounts — a
+// reconnect, or a refresh mid-round — would otherwise be ignored forever.
+//
+// Guarding on the Seeking phase also makes this idempotent: the first breach
+// moves us to EndGame, so a second seeker walking in is a no-op.
+watch(
+  () => sync.breachedSeekers.value.length > 0,
+  (breached) => {
+    if (breached && gameStore.currentPhase === GamePhase.Seeking) {
+      gameStore.enterHidingZone()
+    }
+  },
+  { immediate: true },
+)
+
 const navBadgeTabs = computed<NavTab[]>(() => {
   const tabs: NavTab[] = []
   if (showHiderAnswerPrompt.value) tabs.push('cards')

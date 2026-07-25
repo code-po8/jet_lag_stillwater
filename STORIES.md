@@ -4039,7 +4039,7 @@ The bridge composable was built and tested in isolation but never mounted, and `
 
 ### BUG-002: Seekers Must Not See the Hiding-Zone Breach Alert
 
-**Status:** `in-progress`
+**Status:** `complete`
 **Depends On:** None
 **GitHub Issue:** [#35](https://github.com/code-po8/jet_lag_stillwater/issues/35)
 
@@ -4053,11 +4053,11 @@ Two further leaks share the same ungated state: the zone circle turns red/pulsin
 
 **Acceptance Criteria:**
 
-- [ ] Breach banner renders only for the hider
-- [ ] Breached (red/pulsing) zone styling is not shown to seekers
-- [ ] `gameStore.enterHidingZone()` still fires exactly once and is not gated away
-- [ ] Seekers receive no client-side visual signal that they entered the hiding zone
-- [ ] Unit tests cover seeker vs hider vs unknown-role (existing `MapPanel.spec.ts` test asserting the ungated behaviour needs updating)
+- [x] Breach banner renders only for the hider
+- [x] Breached (red/pulsing) zone styling is not shown to seekers
+- [x] `gameStore.enterHidingZone()` still fires exactly once and is not gated away
+- [x] Seekers receive no client-side visual signal that they entered the hiding zone
+- [x] Unit tests cover seeker vs hider vs unknown-role (existing `MapPanel.spec.ts` test asserting the ungated behaviour needs updating)
 
 **Size:** S
 
@@ -4065,7 +4065,7 @@ Two further leaks share the same ungated state: the zone circle turns red/pulsin
 
 ### BUG-003: Thermometer Start/End Pins Render as Broken Images
 
-**Status:** `in-progress`
+**Status:** `complete`
 **Depends On:** None
 **GitHub Issue:** [#36](https://github.com/code-po8/jet_lag_stillwater/issues/36)
 
@@ -4079,11 +4079,11 @@ Affects every temp placement pin — radius, line shade, and thermometer start/e
 
 **Acceptance Criteria:**
 
-- [ ] Temp placement pins render a real icon in the built app, not just in dev
-- [ ] Fix does not depend on Leaflet's `_detectIconPath()` heuristic
-- [ ] Thermometer start and end temp pins are visually distinguishable from each other
-- [ ] Pins remain draggable and continue to emit through `emitTempPins()` / `onTempPins`
-- [ ] Unit tests assert the temp pin icon is explicitly set
+- [x] Temp placement pins render a real icon in the built app, not just in dev
+- [x] Fix does not depend on Leaflet's `_detectIconPath()` heuristic
+- [x] Thermometer start and end temp pins are visually distinguishable from each other
+- [x] Pins remain draggable and continue to emit through `emitTempPins()` / `onTempPins`
+- [x] Unit tests assert the temp pin icon is explicitly set
 
 **Size:** S
 
@@ -4091,7 +4091,7 @@ Affects every temp placement pin — radius, line shade, and thermometer start/e
 
 ### BUG-004: Hider Sees a "?" Marker Instead of the Thermometer Arrow
 
-**Status:** `in-progress`
+**Status:** `complete`
 **Depends On:** BUG-003
 **GitHub Issue:** [#34](https://github.com/code-po8/jet_lag_stillwater/issues/34)
 
@@ -4105,10 +4105,10 @@ Additionally the "arrow" is a plain dashed `L.polyline` with no arrowhead, despi
 
 **Acceptance Criteria:**
 
-- [ ] Hider sees a directional thermometer vector (start → end) whenever a vector has been synced, not a lone `?` marker
-- [ ] Vector renders with a visible direction indicator (arrowhead or equivalent)
-- [ ] The `?` ask-position marker does not displace or obscure the vector when both are present for the same question
-- [ ] Unit tests cover the hider-side rendering
+- [x] Hider sees a directional thermometer vector (start → end) whenever a vector has been synced, not a lone `?` marker
+- [x] Vector renders with a visible direction indicator (arrowhead or equivalent)
+- [x] The `?` ask-position marker does not displace or obscure the vector when both are present for the same question
+- [x] Unit tests cover the hider-side rendering
 
 **Size:** M
 
@@ -4116,7 +4116,7 @@ Additionally the "arrow" is a plain dashed `L.polyline` with no arrowhead, despi
 
 ### BUG-005: Prompt Seekers to Set the Thermometer Line on the Map Tab
 
-**Status:** `in-progress`
+**Status:** `complete`
 **Depends On:** None
 **GitHub Issue:** [#37](https://github.com/code-po8/jet_lag_stillwater/issues/37)
 
@@ -4132,27 +4132,30 @@ Compounding the confusion, two different two-pin tools mention "Thermometer": th
 
 **Acceptance Criteria:**
 
-- [ ] After asking a thermometer question, the seeker is explicitly told to set the start/end line on the Map tab
-- [ ] Map tab is visually flagged (nav badge) while a thermometer vector is pending and unsent
-- [ ] Prompt offers a direct route to the Map tab rather than manual navigation
-- [ ] Cue clears once the vector has been sent
-- [ ] Non-thermometer questions are unaffected
-- [ ] Line shade tool is disambiguated from the thermometer send tool
-- [ ] Unit tests cover the prompt, the badge, and its clearing
+- [x] After asking a thermometer question, the seeker is explicitly told to set the start/end line on the Map tab
+- [x] Map tab is visually flagged (nav badge) while a thermometer vector is pending and unsent
+- [x] Prompt offers a direct route to the Map tab rather than manual navigation
+- [x] Cue clears once the vector has been sent
+- [x] Non-thermometer questions are unaffected
+- [x] Line shade tool is disambiguated from the thermometer send tool
+- [x] Unit tests cover the prompt, the badge, and its clearing
 
 **Size:** M
 
 ---
 
-### BUG-002..005 Implementation Notes (in progress)
+### BUG-002..006 Implementation Notes
 
-**⚠️ Code written, NOT yet verified — the Docker test sandbox was unavailable
-(daemon stopped) during this iteration, so no test in this batch has been run.
-Everything below is unvalidated until `docker compose run --rm test` passes.**
+**Verified.** Full suite green in the Docker sandbox: 1674 unit tests (72 files),
+100 backend tests, 82 offline E2E, 9 multiplayer E2E — plus CI green on both PRs.
+
+Split across two PRs: [#39](https://github.com/code-po8/jet_lag_stillwater/pull/39)
+(BUG-002..005) and [#40](https://github.com/code-po8/jet_lag_stillwater/pull/40)
+(BUG-006, stacked on #39 since both touch the `MapPanel` breach section).
 
 Implemented on branch `fix/seeker-breach-alert`:
 
-- **BUG-002** — `MapPanel.vue` splits breach *state* from breach *display*: a new
+- **BUG-002** — `MapPanel.vue` splits breach _state_ from breach _display_: a new
   hider-only `showBreach` drives the banner and the `breached` prop, while
   `isBreached` still drives the phase watcher so end-game triggers as before.
   Fails closed when `role` is null (the WS reconnect window).
@@ -4170,13 +4173,24 @@ Implemented on branch `fix/seeker-breach-alert`:
   badge + an always-mounted prompt banner with an "Open map" button.
   `AskQuestionModal` appends a map-tab instruction to the thermometer
   confirmation. The Line tool is renamed **Rule out** with a tooltip saying it is
-  *not* sent to the hider, resolving the two-tools-both-called-Thermometer clash.
+  _not_ sent to the hider, resolving the two-tools-both-called-Thermometer clash.
+- **BUG-006** — the breach → end-game watcher moves from `MapPanel` (Map-tab-only)
+  to the always-mounted `GamePlayView`, with `immediate: true` so a breach that
+  landed before mount (reconnect, mid-round refresh) is still acted on. Both
+  halves were confirmed load-bearing by neutering each in turn and watching the
+  new tests fail (1/6 without `immediate`, 5/6 without the move).
+
+**Known unrelated flake:** `lobby-game.spec.ts` "host sees joiner, picks hider…"
+flaked once on roster propagation, then passed on retry and passed clean on a
+later run. Pre-existing — see commit `b5bc4d0 test(e2e): stabilize the lobby
+roster-propagation wait`. It fails before the game starts, in code this batch
+does not touch.
 
 ---
 
 ### BUG-006: Breach Only Advances to End-Game if the Map Tab Is Open
 
-**Status:** `pending`
+**Status:** `complete`
 **Depends On:** None
 **GitHub Issue:** [#38](https://github.com/code-po8/jet_lag_stillwater/issues/38)
 
@@ -4186,19 +4200,19 @@ Implemented on branch `fix/seeker-breach-alert`:
 
 The breach → end-game watcher lives in `MapPanel.vue`, which `GamePlayView`'s `v-else-if` chain only mounts on the Map tab. If nobody has the map open when the breach arrives, the watcher doesn't exist and no client calls `enterHidingZone()`.
 
-Worse, the watcher has no `immediate: true`, so opening the Map tab *later* doesn't recover: `isBreached` is already `true` by then, so no change fires. The breach is broadcast, stored in `breachedSeekers`, and then silently dropped.
+Worse, the watcher has no `immediate: true`, so opening the Map tab _later_ doesn't recover: `isBreached` is already `true` by then, so no change fires. The breach is broadcast, stored in `breachedSeekers`, and then silently dropped.
 
 This also makes a game-rule transition a client-local side effect of UI navigation state — whichever clients happen to be on the Map tab drive it, with nothing making it authoritative or idempotent.
 
-Discovered while implementing BUG-002. Distinct from it: BUG-002 is about who *sees* the alert, this is about whether the phase advances at all. Compare QSYNC-006, which solved the same mount-dependency class of bug for the hider answer prompt by always-mounting it.
+Discovered while implementing BUG-002. Distinct from it: BUG-002 is about who _sees_ the alert, this is about whether the phase advances at all. Compare QSYNC-006, which solved the same mount-dependency class of bug for the hider answer prompt by always-mounting it.
 
 **Acceptance Criteria:**
 
-- [ ] A seeker breach advances the game to end-game regardless of which tab any player is on
-- [ ] The transition happens exactly once, with no double-advance when several clients observe it
-- [ ] A breach arriving while the relevant surface is unmounted is still acted on
-- [ ] The end-game phase change does not depend on client-local UI navigation state
-- [ ] Unit tests cover a breach arriving while the Map tab is closed
+- [x] A seeker breach advances the game to end-game regardless of which tab any player is on
+- [x] The transition happens exactly once, with no double-advance when several clients observe it
+- [x] A breach arriving while the relevant surface is unmounted is still acted on
+- [x] The end-game phase change does not depend on client-local UI navigation state
+- [x] Unit tests cover a breach arriving while the Map tab is closed
 
 **Size:** S
 
