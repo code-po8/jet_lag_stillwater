@@ -17,6 +17,7 @@ export type {
   GameEventKind,
   GameEventMessage,
   GameEventRelay,
+  QuestionLogEntry,
 } from '@jet-lag-stillwater/shared'
 
 export {

@@ -116,6 +116,19 @@ export interface GameEventMessage {
   payload: Record<string, unknown>
 }
 
+/**
+ * One recorded question event, replayed in `welcome` (issue #42).
+ *
+ * The server records question events for the current round so a client that
+ * refreshes, reconnects, or rejoins from a different device can rebuild its
+ * question state. Replay runs through the same handler as a live relay, so the
+ * game rules have exactly one implementation.
+ */
+export interface QuestionLogEntry {
+  kind: GameEventKind
+  payload: Record<string, unknown>
+}
+
 export type ClientMessage =
   | HelloMessage
   | PosMessage
@@ -154,6 +167,12 @@ export interface WelcomeMessage {
    * paused, clients also subtract `serverNow − pausedAt` so the timer freezes.
    */
   pausedAt: number | null
+  /**
+   * Question events for the current round, in order (issue #42). The client
+   * replays these to rebuild question state after a refresh / reconnect / device
+   * change. Empty when nothing has been asked this round.
+   */
+  questionLog: QuestionLogEntry[]
 }
 
 export interface PlayerJoinedMessage {

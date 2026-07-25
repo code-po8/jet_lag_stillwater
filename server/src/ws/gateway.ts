@@ -189,6 +189,9 @@ export async function registerWsGateway(app: FastifyInstance, opts: GatewayOptio
           paused: hub.isPaused(),
           pausedAccumMs: hub.getPausedAccumMs(),
           pausedAt: hub.getPausedAt(),
+          // Question state for the round, so a refreshing / reconnecting client
+          // rebuilds it instead of losing it (issue #42).
+          questionLog: hub.questionLog(),
         })
         // New player → joined; returning player → presence reconnected.
         if (wasMember) {
@@ -347,6 +350,10 @@ function handleMessage(
       break
     }
     case 'game.event': {
+      // Record question events BEFORE relaying so a client that reconnects can
+      // replay them (issue #42) — without this, a refresh dropped the pending
+      // question permanently. Non-question kinds are ignored by the hub.
+      hub.recordGameEvent(msg.kind, msg.payload)
       // Relay question/curse/card/trap events to everyone else, tagged with the
       // sender so clients can suppress their own echo (MULTI-003b-2/3).
       broadcast(

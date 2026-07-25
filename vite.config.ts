@@ -51,6 +51,16 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        // Take over as soon as a new build is fetched, instead of waiting for
+        // every tab on the origin to close. `autoUpdate` alone only DOWNLOADS
+        // the new worker; without these it sits in "waiting" and the user keeps
+        // getting the old bundle through reload after reload — which is how a
+        // shipped, verified fix still looked broken in production.
+        skipWaiting: true,
+        clientsClaim: true,
+        // Drop precaches from superseded builds so an old bundle can't linger
+        // in storage after the new worker takes over.
+        cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

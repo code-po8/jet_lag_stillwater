@@ -106,6 +106,7 @@ describe('DTO shapes (compile-time, asserted structurally)', () => {
       paused: false,
       pausedAccumMs: 0,
       pausedAt: null,
+      questionLog: [],
     }
     expect(msg.t).toBe('welcome')
   })

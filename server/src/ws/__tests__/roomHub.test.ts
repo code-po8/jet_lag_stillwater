@@ -341,3 +341,92 @@ describe('RoomHub ruled-out cells (set union)', () => {
     expect(hub.ruledOutCells().sort()).toEqual(['a', 'b', 'c'])
   })
 })
+
+/**
+ * Issue #42: question state was lost on refresh. The client persisted to
+ * localStorage but never rehydrated, and the server kept NO question state at
+ * all — `game.event` was a fire-and-forget relay — so there was nothing to
+ * re-sync from either. The hub now records question events so `welcome` can
+ * replay them to a (re)connecting client.
+ *
+ * The log is deliberately opaque: the server records ordered events and does not
+ * model game rules. Replaying through the client's existing `applyRemoteEvent`
+ * path means one implementation of the rules, not two that can disagree.
+ */
+describe('RoomHub question event log (issue #42)', () => {
+  let hub: RoomHub
+  beforeEach(() => {
+    hub = new RoomHub('ABCD')
+  })
+
+  it('starts empty', () => {
+    expect(hub.questionLog()).toEqual([])
+  })
+
+  it('records question events in order', () => {
+    hub.recordGameEvent('question.asked', { questionId: 'radar-0.5-miles' })
+    hub.recordGameEvent('question.answered', { questionId: 'radar-0.5-miles', answer: 'yes' })
+
+    expect(hub.questionLog()).toEqual([
+      { kind: 'question.asked', payload: { questionId: 'radar-0.5-miles' } },
+      { kind: 'question.answered', payload: { questionId: 'radar-0.5-miles', answer: 'yes' } },
+    ])
+  })
+
+  it('records a thermometer vector so it survives a refresh', () => {
+    hub.recordGameEvent('question.asked', { questionId: 'thermometer-0.5-miles' })
+    hub.recordGameEvent('question.vector', {
+      questionId: 'thermometer-0.5-miles',
+      start: { lat: 36.12, lng: -97.07 },
+      end: { lat: 36.13, lng: -97.06 },
+    })
+
+    const log = hub.questionLog()
+    expect(log).toHaveLength(2)
+    expect(log[1]!.kind).toBe('question.vector')
+  })
+
+  it('ignores non-question event kinds (cards/curses stay client-local)', () => {
+    hub.recordGameEvent('curse.activated', { curseId: 'c1' })
+    hub.recordGameEvent('card.drawn', { cardId: 'x' })
+    hub.recordGameEvent('timer.sync', {})
+
+    expect(hub.questionLog()).toEqual([])
+  })
+
+  it('clears the log when a new round starts so a finished round does not replay', () => {
+    hub.addMember(hiderPlayer) // host
+    hub.recordGameEvent('question.asked', { questionId: 'radar-0.5-miles' })
+    expect(hub.questionLog()).toHaveLength(1)
+
+    hub.applyHostAction(hiderPlayer.id, 'start-hiding')
+
+    expect(hub.questionLog()).toEqual([])
+  })
+
+  it('keeps the log across a seeking transition (same round, questions still live)', () => {
+    hub.addMember(hiderPlayer)
+    hub.applyHostAction(hiderPlayer.id, 'start-hiding')
+    hub.recordGameEvent('question.asked', { questionId: 'radar-0.5-miles' })
+
+    hub.applyHostAction(hiderPlayer.id, 'start-seeking')
+
+    expect(hub.questionLog()).toHaveLength(1)
+  })
+
+  it('bounds the log so a long game cannot grow it without limit', () => {
+    for (let i = 0; i < 600; i++) {
+      hub.recordGameEvent('question.asked', { questionId: `q${i}` })
+    }
+    const log = hub.questionLog()
+    expect(log.length).toBeLessThanOrEqual(500)
+    // The most recent events are the ones kept.
+    expect(log[log.length - 1]!.payload).toEqual({ questionId: 'q599' })
+  })
+
+  it('returns a copy so callers cannot mutate the hub state', () => {
+    hub.recordGameEvent('question.asked', { questionId: 'radar-0.5-miles' })
+    hub.questionLog().push({ kind: 'question.asked', payload: { questionId: 'injected' } })
+    expect(hub.questionLog()).toHaveLength(1)
+  })
+})

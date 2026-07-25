@@ -350,4 +350,124 @@ describe('WS gateway (integration)', () => {
     }
     seeker.close()
   })
+
+  /**
+   * Issue #42: a hider who refreshed lost the pending question entirely. The
+   * client persisted to localStorage but never rehydrated, and `game.event` was
+   * a pure relay with no server-side record — so a reconnecting socket had
+   * nothing to catch up from. `welcome` now carries the round's question log.
+   */
+  describe('question state survives a reconnect (issue #42)', () => {
+    it('replays a pending question to a reconnecting client', async () => {
+      const { ws: seeker } = await helloAs('tok-seeker')
+      const { ws: hider } = await helloAs('tok-hider')
+
+      // The seeker asks; the hider receives the live relay.
+      const relayed = nextMessage(hider, (m) => m.t === 'game.event')
+      seeker.send(
+        JSON.stringify({
+          t: 'game.event',
+          kind: 'question.asked',
+          payload: { questionId: 'radar-0.5-miles' },
+        }),
+      )
+      await relayed
+
+      // The hider refreshes: socket closes, a new one completes the handshake.
+      hider.close()
+      const { ws: hider2, welcome } = await helloAs('tok-hider')
+
+      expect(welcome.t).toBe('welcome')
+      if (welcome.t === 'welcome') {
+        expect(welcome.questionLog).toEqual([
+          { kind: 'question.asked', payload: { questionId: 'radar-0.5-miles' } },
+        ])
+      }
+      seeker.close()
+      hider2.close()
+    })
+
+    it('replays a thermometer vector so the hider still sees the arrow', async () => {
+      const { ws: seeker } = await helloAs('tok-seeker')
+      const { ws: hider } = await helloAs('tok-hider')
+
+      const asked = nextMessage(hider, (m) => m.t === 'game.event')
+      seeker.send(
+        JSON.stringify({
+          t: 'game.event',
+          kind: 'question.asked',
+          payload: { questionId: 'thermometer-0.5-miles' },
+        }),
+      )
+      await asked
+      const vectored = nextMessage(hider, (m) => m.t === 'game.event')
+      seeker.send(
+        JSON.stringify({
+          t: 'game.event',
+          kind: 'question.vector',
+          payload: {
+            questionId: 'thermometer-0.5-miles',
+            start: { lat: 36.12, lng: -97.07 },
+            end: { lat: 36.13, lng: -97.06 },
+          },
+        }),
+      )
+      await vectored
+
+      hider.close()
+      const { ws: hider2, welcome } = await helloAs('tok-hider')
+      if (welcome.t === 'welcome') {
+        expect(welcome.questionLog).toHaveLength(2)
+        expect(welcome.questionLog[1]!.kind).toBe('question.vector')
+      }
+      seeker.close()
+      hider2.close()
+    })
+
+    it('replays to a brand-new device that has no localStorage at all', async () => {
+      // The whole point of server-authoritative state: a player rejoining from a
+      // different phone has nothing cached locally, so client-side rehydration
+      // alone could never fix this.
+      const { ws: seeker } = await helloAs('tok-seeker')
+      const { ws: hider } = await helloAs('tok-hider')
+      const relayed = nextMessage(hider, (m) => m.t === 'game.event')
+      seeker.send(
+        JSON.stringify({
+          t: 'game.event',
+          kind: 'question.asked',
+          payload: { questionId: 'radar-0.5-miles' },
+        }),
+      )
+      await relayed
+      hider.close()
+
+      // A different socket for the same player == a different device.
+      const { ws: fresh, welcome } = await helloAs('tok-hider')
+      if (welcome.t === 'welcome') expect(welcome.questionLog).toHaveLength(1)
+      seeker.close()
+      fresh.close()
+    })
+
+    it('sends an empty log when nothing has been asked', async () => {
+      const { ws, welcome } = await helloAs('tok-hider')
+      if (welcome.t === 'welcome') expect(welcome.questionLog).toEqual([])
+      ws.close()
+    })
+
+    it('does not record card/curse events (they stay client-local)', async () => {
+      const { ws: seeker } = await helloAs('tok-seeker')
+      const { ws: hider } = await helloAs('tok-hider')
+      const relayed = nextMessage(hider, (m) => m.t === 'game.event')
+      seeker.send(
+        JSON.stringify({ t: 'game.event', kind: 'curse.activated', payload: { curseId: 'c1' } }),
+      )
+      await relayed
+
+      hider.close()
+      const { ws: hider2, welcome } = await helloAs('tok-hider')
+      if (welcome.t === 'welcome') expect(welcome.questionLog).toEqual([])
+      seeker.close()
+      hider2.close()
+    })
+  })
 })
