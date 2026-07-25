@@ -58,7 +58,9 @@ function fakeLeaflet() {
   // handlers so tests can move a pin and assert tempPinsChange.
   const tempPins: Array<{
     latlng: { lat: number; lng: number }
-    opts: { draggable?: boolean }
+    // BUG-003: temp pins now carry an explicit divIcon, so `icon` is recorded
+    // too — Leaflet's default icon 404s in a bundled build.
+    opts: { draggable?: boolean; icon?: { options?: { html?: string } } }
     handlers: Record<string, Array<() => void>>
   }> = []
   // Capture click handlers registered via DomEvent.on so tests can fire them.
@@ -78,32 +80,44 @@ function fakeLeaflet() {
       markers.push(m)
       return m
     }),
-    marker: vi.fn((latlng: [number, number], opts: { draggable?: boolean; icon?: unknown }) => {
-      // Draggable pins are the MAP-010 temp pins; icon'd pins are MAP-009 ask pins.
-      if (opts?.draggable) {
-        const state = {
-          latlng: { lat: latlng[0], lng: latlng[1] },
-          opts,
-          handlers: {} as Record<string, Array<() => void>>,
+    marker: vi.fn(
+      (
+        latlng: [number, number],
+        opts: { draggable?: boolean; icon?: { options?: { html?: string } } },
+      ) => {
+        // Draggable pins are the MAP-010 temp pins; the rest are MAP-009 ask pins
+        // and MAP-011 thermometer endpoints. Both kinds now carry a divIcon
+        // (BUG-003), so `draggable` — not `icon` — is what discriminates them.
+        if (opts?.draggable) {
+          const state = {
+            latlng: { lat: latlng[0], lng: latlng[1] },
+            opts,
+            handlers: {} as Record<string, Array<() => void>>,
+          }
+          const m = {
+            ...state,
+            on: vi.fn((type: string, fn: () => void) => {
+              ;(state.handlers[type] ??= []).push(fn)
+            }),
+            getLatLng: () => state.latlng,
+            // Mirrors L.Marker#setIcon: BaseMap re-labels surviving pins after an
+            // eviction (BUG-003), so `opts.icon` must track the LATEST icon.
+            setIcon: vi.fn((icon: { options?: { html?: string } }) => {
+              state.opts.icon = icon
+            }),
+          }
+          tempPins.push(state)
+          return m
         }
         const m = {
-          ...state,
-          on: vi.fn((type: string, fn: () => void) => {
-            ;(state.handlers[type] ??= []).push(fn)
-          }),
-          getLatLng: () => state.latlng,
+          opts,
+          setLatLng: vi.fn().mockReturnThis(),
+          bindTooltip: vi.fn().mockReturnThis(),
         }
-        tempPins.push(state)
+        pins.push(m)
         return m
-      }
-      const m = {
-        opts,
-        setLatLng: vi.fn().mockReturnThis(),
-        bindTooltip: vi.fn().mockReturnThis(),
-      }
-      pins.push(m)
-      return m
-    }),
+      },
+    ),
     divIcon: vi.fn((options: { html?: string }) => {
       const icon = { options }
       divIcons.push(icon)
@@ -405,8 +419,8 @@ describe('BaseMap (MAP-001)', () => {
     })
     await nextTick()
 
-    // Two labeled pins (start + end) via divIcon markers...
-    expect(fake.L.marker).toHaveBeenCalledTimes(2)
+    // Two labeled pins (start + end) plus the arrowhead (BUG-004), all divIcons.
+    expect(fake.L.marker).toHaveBeenCalledTimes(3)
     const iconHtml = fake.divIcons.map((d) => (d.options.html ?? '').toUpperCase())
     expect(iconHtml.some((h) => h.includes('>S<'))).toBe(true)
     expect(iconHtml.some((h) => h.includes('>E<'))).toBe(true)
@@ -423,6 +437,114 @@ describe('BaseMap (MAP-001)', () => {
     expect(divider).toHaveLength(2)
     expect((divider[0]![0] + divider[1]![0]) / 2).toBeCloseTo(36.12, 4)
     expect((divider[0]![1] + divider[1]![1]) / 2).toBeCloseTo(-97.07, 4)
+  })
+
+  // BUG-004 (issue #34): the code called this an "arrow" in four places but drew
+  // a plain dashed polyline. The hider judges hotter/colder from the DIRECTION of
+  // travel, so the direction has to be readable without decoding pin glyphs.
+  describe('thermometer vector direction (BUG-004)', () => {
+    const vector = (start: { lat: number; lng: number }, end: { lat: number; lng: number }) => ({
+      id: 'q1',
+      start,
+      end,
+      label: 'Thermometer',
+    })
+
+    it('draws an arrowhead rotated toward the end pin', async () => {
+      // Due-east travel → the arrowhead points right (90° from up).
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          thermometerVectors: [vector({ lat: 36.12, lng: -97.07 }, { lat: 36.12, lng: -97.05 })],
+        },
+      })
+      await nextTick()
+
+      const arrow = fake.divIcons.find((d) => (d.options.html ?? '').includes('rotate('))
+      expect(arrow).toBeDefined()
+      const deg = Number(/rotate\(([-\d.]+)/.exec(arrow!.options.html ?? '')?.[1])
+      expect(deg).toBeCloseTo(90, 1)
+    })
+
+    it('rotates the arrowhead the other way for the reverse journey', async () => {
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          thermometerVectors: [vector({ lat: 36.12, lng: -97.05 }, { lat: 36.12, lng: -97.07 })],
+        },
+      })
+      await nextTick()
+
+      const arrow = fake.divIcons.find((d) => (d.options.html ?? '').includes('rotate('))
+      const deg = Number(/rotate\(([-\d.]+)/.exec(arrow!.options.html ?? '')?.[1])
+      expect(Math.abs(deg)).toBeCloseTo(90, 1)
+      // Opposite sign from the east-bound case above.
+      expect(deg).toBeLessThan(0)
+    })
+
+    it('keeps the S/E pins above a coincident ask-time "?" pin', async () => {
+      // The ask position is usually where the seeker started, so the "?" pin and
+      // the "S" pin land on the same spot. The vector must win — otherwise the
+      // hider sees only a question mark (the reported symptom of issue #34).
+      const at = { lat: 36.12, lng: -97.07 }
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          askedFromMarkers: [
+            { id: 'q1', lat: at.lat, lng: at.lng, label: 'Thermometer asked here' },
+          ],
+          thermometerVectors: [vector(at, { lat: 36.13, lng: -97.06 })],
+        },
+      })
+      await nextTick()
+
+      const zOf = (glyph: string) =>
+        fake.pins.find((p) => {
+          const icon = (p.opts as { icon?: { options?: { html?: string } } }).icon
+          return (icon?.options?.html ?? '').includes(`>${glyph}<`)
+        })?.opts as { zIndexOffset?: number } | undefined
+
+      const askZ = zOf('?')?.zIndexOffset ?? 0
+      const startZ = zOf('S')?.zIndexOffset ?? 0
+      expect(startZ).toBeGreaterThan(askZ)
+    })
+
+    it('omits the arrowhead when start and end coincide (no direction)', async () => {
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          thermometerVectors: [vector({ lat: 36.12, lng: -97.07 }, { lat: 36.12, lng: -97.07 })],
+        },
+      })
+      await nextTick()
+
+      // Only the two endpoint pins — no arrowhead, no divider.
+      expect(fake.L.marker).toHaveBeenCalledTimes(2)
+      expect(fake.divIcons.every((d) => !(d.options.html ?? '').includes('rotate('))).toBe(true)
+    })
+
+    it('removes the arrowhead with the rest of the vector', async () => {
+      const { rerender } = render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          thermometerVectors: [vector({ lat: 36.12, lng: -97.07 }, { lat: 36.13, lng: -97.06 })],
+        },
+      })
+      await nextTick()
+      // The arrowhead marker is the one built from the rotated divIcon.
+      const arrowIcon = fake.divIcons.find((d) => (d.options.html ?? '').includes('rotate('))
+      expect(arrowIcon).toBeDefined()
+      const arrowMarker = fake.pins.find(
+        (p) => (p.opts as { icon?: unknown }).icon === arrowIcon,
+      )
+      expect(arrowMarker).toBeDefined()
+
+      await rerender({ thermometerVectors: [] })
+      await nextTick()
+
+      // The arrowhead is torn down with the pins/lines — not orphaned on the map.
+      expect(fake.group.removeLayer).toHaveBeenCalledWith(arrowMarker)
+    })
   })
 
   it('does not draw a thermometer vector when there are none', async () => {
@@ -461,6 +583,83 @@ describe('BaseMap (MAP-001)', () => {
     expect(fake.tempPins).toHaveLength(1)
     expect(fake.tempPins[0]!.opts.draggable).toBe(true)
     expect(onTempPinsChange).toHaveBeenLastCalledWith([{ lat: 36.12, lng: -97.07 }])
+  })
+
+  // BUG-003 (issue #36): temp pins used to be created with no `icon`, so Leaflet
+  // fell back to L.Icon.Default and requested marker-icon.png — which 404s in a
+  // bundled build (Vite inlines .leaflet-default-icon-path's background as a data
+  // URI, defeating Leaflet's _detectIconPath fallback). Pins must carry an
+  // explicit divIcon so no image is ever fetched.
+  describe('temp pins use an explicit divIcon (BUG-003)', () => {
+    it('never relies on Leaflet default marker images', async () => {
+      render(BaseMap, {
+        props: { leaflet: fake.L as never, placementMode: true, maxPins: 2 },
+      })
+      await nextTick()
+      fake.fireMapEvent('click', { latlng: { lat: 36.12, lng: -97.07 } })
+
+      const icon = fake.tempPins[0]!.opts.icon
+      expect(icon).toBeDefined()
+      // A divIcon renders inline HTML — it has no iconUrl to 404 on.
+      expect(icon!.options?.html).toBeTruthy()
+      expect(JSON.stringify(icon)).not.toContain('marker-icon')
+    })
+
+    it('labels thermometer start/end pins distinctly when pinLabels is given', async () => {
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          placementMode: true,
+          maxPins: 2,
+          pinLabels: ['S', 'E'],
+        },
+      })
+      await nextTick()
+      fake.fireMapEvent('click', { latlng: { lat: 36.12, lng: -97.07 } })
+      fake.fireMapEvent('click', { latlng: { lat: 36.13, lng: -97.07 } })
+
+      expect(fake.tempPins).toHaveLength(2)
+      const html = fake.tempPins.map((p) => p.opts.icon?.options?.html ?? '')
+      expect(html[0]).toContain('>S<')
+      expect(html[1]).toContain('>E<')
+      // Distinct colors too, matching the hider-side S/E pins.
+      expect(html[0]).not.toEqual(html[1])
+    })
+
+    it('re-labels remaining pins after the oldest is evicted at capacity', async () => {
+      // maxPins=2 with a third tap: the old start is dropped, so what was the
+      // "E" pin must become the new "S" or the glyphs would lie.
+      render(BaseMap, {
+        props: {
+          leaflet: fake.L as never,
+          placementMode: true,
+          maxPins: 2,
+          pinLabels: ['S', 'E'],
+        },
+      })
+      await nextTick()
+      fake.fireMapEvent('click', { latlng: { lat: 1, lng: 1 } })
+      fake.fireMapEvent('click', { latlng: { lat: 2, lng: 2 } })
+      fake.fireMapEvent('click', { latlng: { lat: 3, lng: 3 } })
+
+      // Three markers were constructed; the two still on the map read S then E.
+      const live = fake.tempPins.slice(-2)
+      expect(live[0]!.opts.icon?.options?.html ?? '').toContain('>S<')
+      expect(live[1]!.opts.icon?.options?.html ?? '').toContain('>E<')
+    })
+
+    it('uses a neutral pin when no pinLabels are supplied (radius tool)', async () => {
+      render(BaseMap, {
+        props: { leaflet: fake.L as never, placementMode: true, maxPins: 1 },
+      })
+      await nextTick()
+      fake.fireMapEvent('click', { latlng: { lat: 36.12, lng: -97.07 } })
+
+      const html = fake.tempPins[0]!.opts.icon?.options?.html ?? ''
+      expect(html).toBeTruthy()
+      expect(html).not.toContain('>S<')
+      expect(html).not.toContain('>E<')
+    })
   })
 
   it('ignores map clicks when not in placement mode', async () => {

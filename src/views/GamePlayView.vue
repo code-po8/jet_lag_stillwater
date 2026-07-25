@@ -6,6 +6,7 @@ import { useRoomStore } from '@/stores/roomStore'
 import { useSync } from '@/composables/useSync'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
 import { useQuestionStore } from '@/stores/questionStore'
+import { QuestionCategoryId } from '@/types/question'
 import HiderView from './HiderView.vue'
 import SeekerView from './SeekerView.vue'
 import HiderAnswerPrompt from '@/components/HiderAnswerPrompt.vue'
@@ -87,7 +88,40 @@ const currentTab = ref<NavTab>('questions')
 // Questions tab wouldn't see a pending question.
 const isHiderView = computed(() => currentViewRole.value === 'hider')
 const showHiderAnswerPrompt = computed(() => isHiderView.value && questionStore.hasPendingQuestion)
-const navBadgeTabs = computed<NavTab[]>(() => (showHiderAnswerPrompt.value ? ['cards'] : []))
+
+// Seeker thermometer prompt (BUG-005, issue #37): asking a thermometer question
+// is only half the action — the seeker must then set the start/end line on the
+// Map tab so the hider can judge hotter/colder. Nothing used to say so, so the
+// vector frequently never got sent and the hider saw only the "?" ask pin.
+// Mirrors the hider-side discoverability fix (QSYNC-006) above.
+//
+// The vector can be attached to a question that has ALREADY been answered (the
+// hider may answer before the seeker finishes placing pins), so the pending
+// question alone isn't enough — we also consider the LATEST answered
+// thermometer. Only the latest: older unsent thermometers are water under the
+// bridge, and scanning the whole history would pin the prompt open for the rest
+// of the game over a vector the seeker deliberately skipped.
+const thermometerAwaitingLine = computed(() => {
+  if (isHiderView.value) return null
+  const pending = questionStore.pendingQuestion
+  if (pending?.categoryId === QuestionCategoryId.Thermometer) {
+    return pending.thermometerVector ? null : pending
+  }
+  const asked = questionStore.askedQuestions
+  for (let i = asked.length - 1; i >= 0; i--) {
+    const q = asked[i]!
+    if (q.categoryId !== QuestionCategoryId.Thermometer) continue
+    return q.thermometerVector ? null : q
+  }
+  return null
+})
+
+const navBadgeTabs = computed<NavTab[]>(() => {
+  const tabs: NavTab[] = []
+  if (showHiderAnswerPrompt.value) tabs.push('cards')
+  if (thermometerAwaitingLine.value) tabs.push('map')
+  return tabs
+})
 
 // Track the final hiding time for round summary
 const finalHidingTimeMs = ref<number>(0)
@@ -321,6 +355,28 @@ function handleEndGame() {
         <HiderAnswerPrompt />
       </div>
 
+      <!-- Seeker thermometer prompt (BUG-005): asking the question is only half
+           the action — the line still has to be set on the Map tab. Always
+           mounted so it reaches the seeker on whichever tab they're on. -->
+      <div
+        v-if="thermometerAwaitingLine"
+        data-testid="thermo-line-prompt"
+        class="gameplay-thermo-prompt"
+        role="status"
+      >
+        <span class="gameplay-thermo-prompt-text">
+          🌡️ Set your start and end points on the map so the hider can answer.
+        </span>
+        <button
+          type="button"
+          data-testid="thermo-line-prompt-go"
+          class="gameplay-thermo-prompt-btn"
+          @click="currentTab = 'map'"
+        >
+          Open map
+        </button>
+      </div>
+
       <!-- Main Content Area with tab-based content -->
       <div data-testid="main-content-area" class="gameplay-content content-with-nav">
         <!-- Questions Tab - Shows SeekerView with questions -->
@@ -517,6 +573,44 @@ function handleEndGame() {
    empty — HiderAnswerPrompt renders nothing until a question is pending. */
 .gameplay-hider-answer {
   padding: 0 1rem;
+}
+
+/* Seeker thermometer prompt (BUG-005): amber to tie it to the thermometer
+   category color, and sized for a thumb on a 320px screen. */
+.gameplay-thermo-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0 1rem 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid #f59e0b;
+  border-radius: 0.5rem;
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+  font-size: 0.875rem;
+}
+
+.gameplay-thermo-prompt-text {
+  flex: 1;
+  line-height: 1.3;
+}
+
+.gameplay-thermo-prompt-btn {
+  flex-shrink: 0;
+  padding: 0.5rem 0.75rem;
+  min-height: 2.25rem;
+  border: none;
+  border-radius: 0.375rem;
+  background: #f59e0b;
+  color: #1f2937;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gameplay-thermo-prompt-btn:active {
+  background: #d97706;
 }
 
 .gameplay-timers-tab {

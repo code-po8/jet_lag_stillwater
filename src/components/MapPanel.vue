@@ -65,6 +65,9 @@ const vectorUndo = ref<string[]>([])
 // thermometer send=2 — issue #29).
 const placementMode = computed(() => radiusActive.value || lineActive.value || thermoActive.value)
 const maxPins = computed(() => (lineActive.value || thermoActive.value ? 2 : 1))
+// Both two-pin tools are directional (start→end), so label the pins on the map
+// (BUG-003) instead of making the seeker infer it from the panel hint text.
+const pinLabels = computed(() => (lineActive.value || thermoActive.value ? ['S', 'E'] : []))
 
 /** BaseMap reports the current temp pin(s); route them to the active tool. */
 function onTempPins(pins: LatLng[]) {
@@ -251,6 +254,15 @@ defineExpose({ applyFreehand })
 // End-game breach (MAP-006): a seeker entered the hiding zone.
 const isBreached = computed(() => sync.breachedSeekers.value.length > 0)
 
+// BUG-002 (issue #35): the breach alert is the HIDER's private signal. A seeker
+// who happens to walk through the zone must get no hint of it — the banner and
+// the red pulsing circle would both hand them the hider's position. Note this
+// gates the *display* only; `isBreached` still drives the phase transition
+// below, which must fire on whichever client is watching the map.
+// Fails closed: before the WS welcome lands `role` is null, and showing the
+// banner in that window could leak to a seeker mid-reconnect.
+const showBreach = computed(() => isBreached.value && isHider.value)
+
 // When the first breach arrives during seeking, advance to end-game.
 watch(isBreached, (breached) => {
   if (breached && gameStore.currentPhase === GamePhase.Seeking) {
@@ -402,9 +414,10 @@ function pickStopFromMap(stop: BusStop) {
 
 <template>
   <div class="map-panel">
-    <!-- End-game breach alert (MAP-006): announced for screen readers. -->
+    <!-- End-game breach alert (MAP-006): announced for screen readers.
+         Hider-only (BUG-002) — see `showBreach`. -->
     <div
-      v-if="isBreached"
+      v-if="showBreach"
       data-testid="breach-banner"
       class="breach-banner"
       role="alert"
@@ -431,7 +444,7 @@ function pickStopFromMap(stop: BusStop) {
       ref="baseMap"
       :zone="isSeeker ? null : zone"
       :markers="markers"
-      :breached="isBreached"
+      :breached="showBreach"
       :shaded-cells="shadedCells"
       :bus-stops="isHider ? busStops : []"
       :in-range-stop-indices="inRangeStopIndices"
@@ -441,6 +454,7 @@ function pickStopFromMap(stop: BusStop) {
       :vector-shades="vectorShades.shades.value"
       :placement-mode="placementMode"
       :max-pins="maxPins"
+      :pin-labels="pinLabels"
       @pick-stop="pickStopFromMap"
       @temp-pins-change="onTempPins"
     />
@@ -490,10 +504,10 @@ function pickStopFromMap(stop: BusStop) {
         :class="{ 'shade-btn-active': lineActive }"
         data-testid="shade-line-btn"
         :aria-pressed="lineActive"
-        title="Line shade — start + end pins, shade one side (Thermometer hotter/colder)"
+        title="Rule-out shade (just for you) — shade the half of the map a hotter/colder answer eliminates. Not sent to the hider."
         @click="toggleLineTool"
       >
-        ⇥ <span class="shade-btn-label">Line</span>
+        ⇥ <span class="shade-btn-label">Rule out</span>
       </button>
       <button
         type="button"
@@ -602,13 +616,16 @@ function pickStopFromMap(stop: BusStop) {
       </div>
     </div>
 
-    <!-- Line (thermometer) shader control panel (MAP-011). -->
+    <!-- Rule-out shader control panel (MAP-011). A PRIVATE deduction aid: it
+         shades the half of the map a hotter/colder answer eliminates. Distinct
+         from the thermometer send panel below, which transmits to the hider
+         (BUG-005). -->
     <div
       v-if="isSeeker && lineActive"
       class="radius-panel"
       data-testid="line-panel"
       role="group"
-      aria-label="Line shade options"
+      aria-label="Rule-out shade options"
     >
       <p class="radius-panel-hint" data-testid="line-hint">
         {{

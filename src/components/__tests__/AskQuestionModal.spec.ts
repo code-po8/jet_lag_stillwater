@@ -113,6 +113,30 @@ describe('AskQuestionModal', () => {
       expect(onCancel).toHaveBeenCalled()
     })
 
+    // BUG-005 (issue #37): a thermometer question can't be answered until the
+    // seeker sets the travel line on the Map tab. The generic "waiting for the
+    // hider" text left them with no idea a second step existed.
+    it('tells the seeker to set the line on the map after asking a thermometer', async () => {
+      const thermo = ALL_QUESTIONS.find((q) => q.categoryId === 'thermometer')!
+      render(AskQuestionModal, { props: { question: thermo } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      await nextTick()
+
+      expect(screen.getByTestId('ask-confirmation')).toHaveTextContent(/map tab/i)
+    })
+
+    it('keeps the generic confirmation for non-thermometer questions', async () => {
+      render(AskQuestionModal, { props: { question: testQuestion } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      await nextTick()
+
+      const confirmation = screen.getByTestId('ask-confirmation')
+      expect(confirmation).toHaveTextContent(/waiting for hider/i)
+      expect(confirmation).not.toHaveTextContent(/map tab/i)
+    })
+
     it('should mark question as pending when Ask button is clicked', async () => {
       const store = useQuestionStore()
       render(AskQuestionModal, {

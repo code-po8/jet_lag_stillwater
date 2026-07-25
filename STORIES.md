@@ -4037,6 +4037,173 @@ The bridge composable was built and tested in isolation but never mounted, and `
 
 ---
 
+### BUG-002: Seekers Must Not See the Hiding-Zone Breach Alert
+
+**Status:** `in-progress`
+**Depends On:** None
+**GitHub Issue:** [#35](https://github.com/code-po8/jet_lag_stillwater/issues/35)
+
+**Story:** As a hider, I need the hiding-zone breach alert to be shown only to me, so that a seeker passing through my zone is not told they are in it.
+
+**Bug Description:**
+
+The breach banner in `MapPanel.vue` has no role guard, unlike the sibling zone sheet (`v-if="!isSeeker"`) and seeker toolbar (`v-if="isSeeker"`). Its text ("Seekers in **your** zone") is written from the hider's perspective, confirming it was never intended for seekers. Detection is correctly seeker-only and server-side (`server/src/ws/roomHub.ts`), but `zone.breach` is broadcast room-wide and every client stores it.
+
+Two further leaks share the same ungated state: the zone circle turns red/pulsing for everyone (`:breached="isBreached"`), and `gameStore.enterHidingZone()` fires from whichever client happens to have the map open.
+
+**Acceptance Criteria:**
+
+- [ ] Breach banner renders only for the hider
+- [ ] Breached (red/pulsing) zone styling is not shown to seekers
+- [ ] `gameStore.enterHidingZone()` still fires exactly once and is not gated away
+- [ ] Seekers receive no client-side visual signal that they entered the hiding zone
+- [ ] Unit tests cover seeker vs hider vs unknown-role (existing `MapPanel.spec.ts` test asserting the ungated behaviour needs updating)
+
+**Size:** S
+
+---
+
+### BUG-003: Thermometer Start/End Pins Render as Broken Images
+
+**Status:** `in-progress`
+**Depends On:** None
+**GitHub Issue:** [#36](https://github.com/code-po8/jet_lag_stillwater/issues/36)
+
+**Story:** As a seeker placing a thermometer line, I need the start and end pins to render as real icons so I can see and distinguish the points I am setting.
+
+**Bug Description:**
+
+`dropTempPin()` in `BaseMap.vue` creates markers with no `icon` option, so Leaflet falls back to `L.Icon.Default` and requests `marker-icon.png` / `marker-shadow.png`. Those never resolve: no `Icon.Default` patch exists anywhere in the repo, no marker images are shipped in `public/`, and Leaflet's `_detectIconPath()` fallback is defeated because Vite inlines the `.leaflet-default-icon-path` background as a base64 data URI, so the path-stripping regex fails and `imagePath` becomes `''`. The `<img>` src resolves to a bare relative `marker-icon.png` and 404s.
+
+Affects every temp placement pin — radius, line shade, and thermometer start/end. Secondarily, the two temp pins are visually identical, so nothing on the map distinguishes START from END; the green `S` / red `E` teardrops exist only on the hider's map.
+
+**Acceptance Criteria:**
+
+- [ ] Temp placement pins render a real icon in the built app, not just in dev
+- [ ] Fix does not depend on Leaflet's `_detectIconPath()` heuristic
+- [ ] Thermometer start and end temp pins are visually distinguishable from each other
+- [ ] Pins remain draggable and continue to emit through `emitTempPins()` / `onTempPins`
+- [ ] Unit tests assert the temp pin icon is explicitly set
+
+**Size:** S
+
+---
+
+### BUG-004: Hider Sees a "?" Marker Instead of the Thermometer Arrow
+
+**Status:** `in-progress`
+**Depends On:** BUG-003
+**GitHub Issue:** [#34](https://github.com/code-po8/jet_lag_stillwater/issues/34)
+
+**Story:** As a hider, I need to see the seeker's thermometer vector as a directional arrow so I can judge hotter/colder, rather than a lone question-mark marker.
+
+**Bug Description:**
+
+Two hider-only rendering paths overlap. The `?` ask-position pin (`askedFromMarkers` → `askedFromIcon()`) renders as soon as a question is asked, but the S/E teardrops + travel line (`thermometerVectors` → `drawThermometerVectors()`) only appear once the seeker explicitly places two pins and taps "Send to hider". Until then the hider's only thermometer-related map feature is the `?` marker.
+
+Additionally the "arrow" is a plain dashed `L.polyline` with no arrowhead, despite four separate code comments describing it as an arrow. Direction is conveyed only by the `S`/`E` pin glyphs.
+
+**Acceptance Criteria:**
+
+- [ ] Hider sees a directional thermometer vector (start → end) whenever a vector has been synced, not a lone `?` marker
+- [ ] Vector renders with a visible direction indicator (arrowhead or equivalent)
+- [ ] The `?` ask-position marker does not displace or obscure the vector when both are present for the same question
+- [ ] Unit tests cover the hider-side rendering
+
+**Size:** M
+
+---
+
+### BUG-005: Prompt Seekers to Set the Thermometer Line on the Map Tab
+
+**Status:** `in-progress`
+**Depends On:** None
+**GitHub Issue:** [#37](https://github.com/code-po8/jet_lag_stillwater/issues/37)
+
+**Story:** As a seeker asking a thermometer question, I need to be told that I must set the start/end line on the Map tab, so the two halves of the action stop feeling disjointed.
+
+**Bug Description:**
+
+After `questionStore.pendingQuestion` is set there is no cue of any kind: `QuestionMenu` has no thermometer branch, `AskQuestionModal` shows the generic "Waiting for hider's response", the five thermometer questions carry no `instructions` field, the `SeekerView` pending banner says only "Awaiting answer...", and `navBadgeTabs` is hider-only. The seeker must independently discover the Map tab, where the thermo panel is waiting.
+
+This is the symmetric counterpart of the hider-side gap already closed in QSYNC-006. `BottomNav` already supports `badgeTabs`, so the mechanism exists and is simply unused here.
+
+Compounding the confusion, two different two-pin tools mention "Thermometer": the **Line shade** tool (a local deduction aid, in the toolbar) and the actual thermometer **send** tool (only inside the auto-revealed panel).
+
+**Acceptance Criteria:**
+
+- [ ] After asking a thermometer question, the seeker is explicitly told to set the start/end line on the Map tab
+- [ ] Map tab is visually flagged (nav badge) while a thermometer vector is pending and unsent
+- [ ] Prompt offers a direct route to the Map tab rather than manual navigation
+- [ ] Cue clears once the vector has been sent
+- [ ] Non-thermometer questions are unaffected
+- [ ] Line shade tool is disambiguated from the thermometer send tool
+- [ ] Unit tests cover the prompt, the badge, and its clearing
+
+**Size:** M
+
+---
+
+### BUG-002..005 Implementation Notes (in progress)
+
+**⚠️ Code written, NOT yet verified — the Docker test sandbox was unavailable
+(daemon stopped) during this iteration, so no test in this batch has been run.
+Everything below is unvalidated until `docker compose run --rm test` passes.**
+
+Implemented on branch `fix/seeker-breach-alert`:
+
+- **BUG-002** — `MapPanel.vue` splits breach *state* from breach *display*: a new
+  hider-only `showBreach` drives the banner and the `breached` prop, while
+  `isBreached` still drives the phase watcher so end-game triggers as before.
+  Fails closed when `role` is null (the WS reconnect window).
+- **BUG-003** — `BaseMap.vue` gains `tempPinIcon()`, an inline-SVG divIcon, so
+  temp pins never touch `L.Icon.Default` (which 404s in a bundled build). New
+  `pinLabels` prop lets a tool label pins by position; `MapPanel` passes
+  `['S','E']` for both two-pin tools. `relabelTempPins()` re-applies glyphs after
+  an eviction so a leftover "E" can't sit in the start slot.
+- **BUG-004** — new `screenBearing()` in `utils/halfPlane.ts` (cos-lat corrected,
+  so the arrowhead doesn't skew off its own line) + `thermoArrowIcon()` in
+  `BaseMap.vue`, a rotated arrowhead at the travel line's midpoint (not the end
+  pin, where the "E" teardrop would hide it). Re-aimed on endpoint drag, torn
+  down with the vector, omitted when start == end.
+- **BUG-005** — `GamePlayView.vue` gains `thermometerAwaitingLine` + a `map` nav
+  badge + an always-mounted prompt banner with an "Open map" button.
+  `AskQuestionModal` appends a map-tab instruction to the thermometer
+  confirmation. The Line tool is renamed **Rule out** with a tooltip saying it is
+  *not* sent to the hider, resolving the two-tools-both-called-Thermometer clash.
+
+---
+
+### BUG-006: Breach Only Advances to End-Game if the Map Tab Is Open
+
+**Status:** `pending`
+**Depends On:** None
+**GitHub Issue:** [#38](https://github.com/code-po8/jet_lag_stillwater/issues/38)
+
+**Story:** As a player, I need a seeker entering the hiding zone to end the round regardless of which tab anyone is looking at, so the game doesn't silently fail to transition.
+
+**Bug Description:**
+
+The breach → end-game watcher lives in `MapPanel.vue`, which `GamePlayView`'s `v-else-if` chain only mounts on the Map tab. If nobody has the map open when the breach arrives, the watcher doesn't exist and no client calls `enterHidingZone()`.
+
+Worse, the watcher has no `immediate: true`, so opening the Map tab *later* doesn't recover: `isBreached` is already `true` by then, so no change fires. The breach is broadcast, stored in `breachedSeekers`, and then silently dropped.
+
+This also makes a game-rule transition a client-local side effect of UI navigation state — whichever clients happen to be on the Map tab drive it, with nothing making it authoritative or idempotent.
+
+Discovered while implementing BUG-002. Distinct from it: BUG-002 is about who *sees* the alert, this is about whether the phase advances at all. Compare QSYNC-006, which solved the same mount-dependency class of bug for the hider answer prompt by always-mounting it.
+
+**Acceptance Criteria:**
+
+- [ ] A seeker breach advances the game to end-game regardless of which tab any player is on
+- [ ] The transition happens exactly once, with no double-advance when several clients observe it
+- [ ] A breach arriving while the relevant surface is unmounted is still acted on
+- [ ] The end-game phase change does not depend on client-local UI navigation state
+- [ ] Unit tests cover a breach arriving while the Map tab is closed
+
+**Size:** S
+
+---
+
 ## Epic 13: Backend & Infrastructure
 
 Self-hosted Fastify + WebSocket + Postgres backend on Railway, developed/tested inside a Docker sandbox. Foundation for all multiplayer sync. See MULTI-001 design outcome and `~/.claude/plans/cached-coalescing-squid.md`.

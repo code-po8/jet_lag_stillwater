@@ -15,7 +15,7 @@ import { BRAND_COLORS } from '@/design/colors'
 import type { Position, Role, Zone } from '@/services/sync/protocol'
 import { geohashBounds } from '@/utils/geohash'
 import type { VectorShade } from '@/composables/useVectorShades'
-import { halfPlanePolygon, perpendicularSegment } from '@/utils/halfPlane'
+import { halfPlanePolygon, perpendicularSegment, screenBearing } from '@/utils/halfPlane'
 
 /** A temporary placement pin the seeker drops for a shade tool (MAP-010). */
 export interface TempPin {
@@ -145,6 +145,13 @@ const props = withDefaults(
     placementMode?: boolean
     /** Max temp pins to keep while placing (radius=1, line=2). */
     maxPins?: number
+    /**
+     * Optional glyphs for the temp pins, by position (BUG-003). The thermometer
+     * and line tools pass `['S', 'E']` so the seeker can tell their start pin
+     * from their end pin on the map instead of relying on the panel hint text.
+     * Omit for single-pin tools, which get a neutral pin.
+     */
+    pinLabels?: string[]
   }>(),
   {
     zone: null,
@@ -159,6 +166,7 @@ const props = withDefaults(
     vectorShades: () => [],
     placementMode: false,
     maxPins: 1,
+    pinLabels: () => [],
   },
 )
 
@@ -581,7 +589,13 @@ let thermoLayer: L.LayerGroup | null = null
 // pins, the travel line, and the perpendicular hotter/colder divider (issue #29).
 const thermoById = new Map<
   string,
-  { start: L.Marker; end: L.Marker; line: L.Polyline; divider: L.Polyline | null }
+  {
+    start: L.Marker
+    end: L.Marker
+    line: L.Polyline
+    divider: L.Polyline | null
+    arrow: L.Marker | null
+  }
 >()
 
 /** Build a small labeled teardrop pin ("S"/"E") for a thermometer endpoint. */
@@ -599,6 +613,35 @@ function thermoPinIcon(leaflet: typeof L, glyph: string, color: string): L.DivIc
     iconSize: [22, 30],
     iconAnchor: [11, 30], // tip points at the position
   })
+}
+
+/**
+ * Arrowhead for the travel line, rotated to the start→end screen bearing
+ * (BUG-004). Sits at the midpoint rather than the end pin, where it would be
+ * hidden underneath the "E" teardrop.
+ */
+function thermoArrowIcon(leaflet: typeof L, bearingDeg: number): L.DivIcon {
+  const html =
+    `<span class="thermo-arrow" aria-hidden="true">` +
+    `<svg viewBox="0 0 16 16" width="16" height="16">` +
+    `<g transform="rotate(${bearingDeg.toFixed(2)} 8 8)">` +
+    `<path d="M8 1 L13.5 13 L8 10 L2.5 13 Z" fill="${THERMO_LINE}" ` +
+    `stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>` +
+    `</g></svg></span>`
+  return leaflet.divIcon({
+    html,
+    className: 'thermo-arrow-icon',
+    iconSize: [16, 16],
+    iconAnchor: [8, 8], // centered on the midpoint
+  })
+}
+
+/** Midpoint of the travel line, where the arrowhead rides. */
+function midpoint(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): [number, number] {
+  return [(a.lat + b.lat) / 2, (a.lng + b.lng) / 2]
 }
 
 function drawThermometerVectors() {
@@ -619,6 +662,7 @@ function drawThermometerVectors() {
       thermoLayer.removeLayer(layers.end)
       thermoLayer.removeLayer(layers.line)
       if (layers.divider) thermoLayer.removeLayer(layers.divider)
+      if (layers.arrow) thermoLayer.removeLayer(layers.arrow)
       thermoById.delete(id)
     }
   }
@@ -629,6 +673,8 @@ function drawThermometerVectors() {
     // The hotter/colder divider: a short segment through the start pin,
     // perpendicular to the travel direction (issue #29). Null if start == end.
     const dividerPts = perpendicularSegment(v.start, v.end, THERMO_DIVIDER_HALF_M)
+    // Null when start == end: no travel, so no direction to point (BUG-004).
+    const bearing = screenBearing(v.start, v.end)
     const existing = thermoById.get(v.id)
     if (!existing) {
       const line = leaflet.polyline([startLL, endLL], {
@@ -649,21 +695,37 @@ function drawThermometerVectors() {
         icon: thermoPinIcon(leaflet, 'E', THERMO_END_PIN),
         zIndexOffset: 1100,
       })
+      // Direction marker on the travel line (BUG-004).
+      const arrow =
+        bearing === null
+          ? null
+          : leaflet.marker(midpoint(v.start, v.end), {
+              icon: thermoArrowIcon(leaflet, bearing),
+              // Above the lines, below the S/E pins (which are at 1100).
+              zIndexOffset: 1050,
+              interactive: false,
+            })
       if (v.label) {
         start.bindTooltip(`${v.label} — start`, { direction: 'top' })
         end.bindTooltip(`${v.label} — end`, { direction: 'top' })
       }
       thermoLayer.addLayer(line)
       if (divider) thermoLayer.addLayer(divider)
+      if (arrow) thermoLayer.addLayer(arrow)
       thermoLayer.addLayer(start)
       thermoLayer.addLayer(end)
-      thermoById.set(v.id, { start, end, line, divider })
+      thermoById.set(v.id, { start, end, line, divider, arrow })
       continue
     }
     existing.start.setLatLng(startLL)
     existing.end.setLatLng(endLL)
     existing.line.setLatLngs([startLL, endLL])
     if (existing.divider && dividerPts) existing.divider.setLatLngs(dividerPts)
+    // Re-aim the arrowhead: a dragged endpoint changes both position and bearing.
+    if (existing.arrow && bearing !== null) {
+      existing.arrow.setLatLng(midpoint(v.start, v.end))
+      existing.arrow.setIcon?.(thermoArrowIcon(leaflet, bearing))
+    }
   }
 }
 
@@ -686,6 +748,49 @@ function emitTempPins() {
   )
 }
 
+// Neutral color for an unlabeled temp pin (radius tool) — slate, so it reads as
+// "scratch geometry" rather than competing with the meaningful pin colors.
+const TEMP_PIN = '#475569'
+
+/**
+ * Icon for a temp placement pin (BUG-003).
+ *
+ * Must be a divIcon, never Leaflet's default: `L.Icon.Default` requests
+ * marker-icon.png, and in a bundled build that 404s — Vite inlines the
+ * `.leaflet-default-icon-path` background as a base64 data URI, so Leaflet's
+ * `_detectIconPath()` regex fails, `imagePath` resolves to '', and the <img>
+ * src becomes a bare relative "marker-icon.png". Inline SVG sidesteps image
+ * loading entirely, so there is nothing to ship or resolve.
+ */
+function tempPinIcon(leaflet: typeof L, index: number): L.DivIcon {
+  const glyph = props.pinLabels[index]
+  // Labeled pins reuse the hider-side S/E colors so both ends of the sync agree.
+  const color = glyph === 'S' ? THERMO_START_PIN : glyph === 'E' ? THERMO_END_PIN : TEMP_PIN
+  const text = glyph
+    ? `<text x="12" y="16" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">${glyph}</text>`
+    : ''
+  // Own class, NOT `thermo-pin`: that one marks the hider's synced vector pins,
+  // and tests count them. A seeker's scratch pins must not inflate that count.
+  const html =
+    `<span class="temp-pin" aria-hidden="true">` +
+    `<svg viewBox="0 0 24 32" width="22" height="30">` +
+    `<path d="M12 0C5.4 0 0 5.2 0 11.6 0 20.3 12 32 12 32s12-11.7 12-20.4C24 5.2 18.6 0 12 0z" ` +
+    `fill="${color}" stroke="#ffffff" stroke-width="1.5"/>` +
+    `${text}</svg></span>`
+  return leaflet.divIcon({
+    html,
+    className: 'temp-pin-icon',
+    iconSize: [22, 30],
+    iconAnchor: [11, 30], // tip points at the position
+  })
+}
+
+/** Re-apply icons so the glyphs match each pin's CURRENT index (BUG-003). */
+function relabelTempPins(leaflet: typeof L) {
+  if (!props.pinLabels.length) return
+  tempPins.forEach((m, i) => m.setIcon?.(tempPinIcon(leaflet, i)))
+}
+
 function dropTempPin(lat: number, lng: number) {
   const map = mapInstance.value
   if (!map) return
@@ -699,12 +804,18 @@ function dropTempPin(lat: number, lng: number) {
     const old = tempPins.shift()
     if (old) tempPinLayer.removeLayer(old)
   }
-  const marker = leaflet.marker([lat, lng], { draggable: true })
+  const marker = leaflet.marker([lat, lng], {
+    draggable: true,
+    icon: tempPinIcon(leaflet, tempPins.length),
+  })
   // Dragging a pin updates the committed geometry preview live.
   marker.on?.('drag', emitTempPins)
   marker.on?.('dragend', emitTempPins)
   tempPinLayer.addLayer(marker)
   tempPins.push(marker)
+  // Eviction shifts every surviving pin down one slot, so the glyphs must be
+  // re-applied or a leftover "E" would sit in the start position.
+  relabelTempPins(leaflet)
   emitTempPins()
 }
 
@@ -891,6 +1002,28 @@ onBeforeUnmount(() => {
   border: none;
 }
 :global(.thermo-pin) {
+  display: block;
+  line-height: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+/* Seeker's draggable placement pins (BUG-003). Same divIcon box-stripping.
+   Deliberately a separate class from .thermo-pin, which marks the hider's
+   synced vector pins. */
+:global(.temp-pin-icon) {
+  background: transparent;
+  border: none;
+}
+:global(.temp-pin) {
+  display: block;
+  line-height: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+/* Travel-direction arrowhead (BUG-004): same box-stripping as the pins. */
+:global(.thermo-arrow-icon) {
+  background: transparent;
+  border: none;
+}
+:global(.thermo-arrow) {
   display: block;
   line-height: 0;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));

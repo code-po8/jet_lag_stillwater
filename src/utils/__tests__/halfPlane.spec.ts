@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { halfPlanePolygon, sideOfPoint, perpendicularSegment } from '../halfPlane'
+import { halfPlanePolygon, sideOfPoint, perpendicularSegment, screenBearing } from '../halfPlane'
 
 const M_PER_DEG_LAT = 111_320
 
@@ -114,5 +114,43 @@ describe('perpendicularSegment (issue #29 — hotter/colder divider)', () => {
     }
     expect(distM(a)).toBeCloseTo(halfLen, 0)
     expect(distM(b)).toBeCloseTo(halfLen, 0)
+  })
+})
+
+// BUG-004 (issue #34): the hider needs to read travel DIRECTION off the map, so
+// the arrowhead is rotated to the screen bearing of start→end.
+describe('screenBearing (BUG-004)', () => {
+  const start = { lat: 36.12, lng: -97.07 }
+
+  it('returns 0° for due-north travel (SVG rotation, 0 = up)', () => {
+    expect(screenBearing(start, { lat: start.lat + 0.01, lng: start.lng })).toBeCloseTo(0, 3)
+  })
+
+  it('returns 90° for due-east travel', () => {
+    expect(screenBearing(start, { lat: start.lat, lng: start.lng + 0.01 })).toBeCloseTo(90, 3)
+  })
+
+  it('returns 180° for due-south travel', () => {
+    expect(screenBearing(start, { lat: start.lat - 0.01, lng: start.lng })).toBeCloseTo(180, 3)
+  })
+
+  it('returns -90° (i.e. 270°) for due-west travel', () => {
+    const b = screenBearing(start, { lat: start.lat, lng: start.lng - 0.01 })
+    expect(b).not.toBeNull()
+    expect(Math.abs(b!)).toBeCloseTo(90, 3)
+  })
+
+  it('accounts for longitude convergence, so a 45° diagonal is not naive', () => {
+    // Equal degree steps in lat and lng are NOT a 45° screen angle at this
+    // latitude: a degree of longitude spans less ground than a degree of
+    // latitude, so the east component shrinks by cos(lat) and the bearing
+    // lands north of the diagonal.
+    const b = screenBearing(start, { lat: start.lat + 0.01, lng: start.lng + 0.01 })
+    expect(b).toBeGreaterThan(0)
+    expect(b).toBeLessThan(45)
+  })
+
+  it('returns null when start and end coincide (no direction to show)', () => {
+    expect(screenBearing(start, { ...start })).toBeNull()
   })
 })
