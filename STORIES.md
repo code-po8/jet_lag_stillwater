@@ -4176,7 +4176,7 @@ Implemented on branch `fix/seeker-breach-alert`:
 
 ### BUG-006: Breach Only Advances to End-Game if the Map Tab Is Open
 
-**Status:** `pending`
+**Status:** `in-progress`
 **Depends On:** None
 **GitHub Issue:** [#38](https://github.com/code-po8/jet_lag_stillwater/issues/38)
 
