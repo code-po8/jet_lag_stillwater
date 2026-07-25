@@ -27,6 +27,7 @@ vi.mock('../BaseMap.vue', () => ({
       'vectorShades',
       'placementMode',
       'maxPins',
+      'pinLabels',
     ],
     emits: ['pickStop', 'tempPinsChange'],
     template: `<div
@@ -46,6 +47,7 @@ vi.mock('../BaseMap.vue', () => ({
       :data-vectormode="(vectorShades || []).map(s => s.mode).join(',')"
       :data-placement="String(!!placementMode)"
       :data-maxpins="maxPins"
+      :data-pinlabels="(pinLabels || []).join(',')"
     ><button
       data-testid="map-pick-first-stop"
       @click="busStops && busStops.length && $emit('pickStop', busStops[0], 0)"
@@ -177,8 +179,9 @@ describe('MapPanel (MAP-004)', () => {
     expect(screen.queryByTestId('breach-banner')).not.toBeInTheDocument()
   })
 
-  it('shows the breach banner (alert) when a seeker enters the zone (MAP-006)', async () => {
+  it('shows the breach banner (alert) to the hider when a seeker enters the zone (MAP-006)', async () => {
     const sync = useSync()
+    sync.self.value = { id: 'h1', name: 'Hank', role: 'hider', isHost: true, connected: true }
     sync.breachedSeekers.value = ['s2']
     render(MapPanel)
     await nextTick()
@@ -191,6 +194,7 @@ describe('MapPanel (MAP-004)', () => {
     const game = useGameStore()
     game.currentPhase = GamePhase.Seeking
     const sync = useSync()
+    sync.self.value = { id: 'h1', name: 'Hank', role: 'hider', isHost: true, connected: true }
     render(MapPanel)
     await nextTick()
     sync.breachedSeekers.value = ['s2'] // breach arrives
@@ -198,12 +202,61 @@ describe('MapPanel (MAP-004)', () => {
     expect(game.currentPhase).toBe(GamePhase.EndGame)
   })
 
-  it('passes breached=true to the map so the zone pulses red', async () => {
+  it('passes breached=true to the map for the hider so the zone pulses red', async () => {
     const sync = useSync()
+    sync.self.value = { id: 'h1', name: 'Hank', role: 'hider', isHost: true, connected: true }
     sync.breachedSeekers.value = ['s2']
     render(MapPanel)
     await nextTick()
     expect(screen.getByTestId('base-map-stub').getAttribute('data-breached')).toBe('true')
+  })
+
+  // BUG-002 (issue #35): the breach alert is the hider's private signal. A seeker
+  // who merely passes through the zone must get no hint that they are inside it,
+  // or they'd learn the hider's position by accident.
+  describe('breach alert is hider-only (BUG-002)', () => {
+    it('does NOT show the breach banner to a seeker', async () => {
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      sync.breachedSeekers.value = ['s1']
+      render(MapPanel)
+      await nextTick()
+      expect(screen.queryByTestId('breach-banner')).not.toBeInTheDocument()
+    })
+
+    it('does NOT pass breached=true to a seeker map (no red pulsing zone)', async () => {
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      sync.breachedSeekers.value = ['s1']
+      render(MapPanel)
+      await nextTick()
+      expect(screen.getByTestId('base-map-stub').getAttribute('data-breached')).toBe('false')
+    })
+
+    it('does NOT show the breach banner before the role is known', async () => {
+      // On a fresh load `self` is null until the WS welcome lands. Fail closed:
+      // showing the banner during that window could leak to a seeker.
+      const sync = useSync()
+      sync.breachedSeekers.value = ['s2']
+      render(MapPanel)
+      await nextTick()
+      expect(screen.queryByTestId('breach-banner')).not.toBeInTheDocument()
+      expect(screen.getByTestId('base-map-stub').getAttribute('data-breached')).toBe('false')
+    })
+
+    it('still advances the game to end-game for a seeker (phase is not gated)', async () => {
+      // Only the *display* is role-gated; the phase transition must still happen
+      // on whichever client is watching, exactly as before.
+      const game = useGameStore()
+      game.currentPhase = GamePhase.Seeking
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      render(MapPanel)
+      await nextTick()
+      sync.breachedSeekers.value = ['s1']
+      await nextTick()
+      expect(game.currentPhase).toBe(GamePhase.EndGame)
+    })
   })
 
   it('shows the shading toolbar (with text labels) for a seeker', async () => {
@@ -499,6 +552,19 @@ describe('MapPanel (MAP-004)', () => {
     })
   })
 
+  it('labels the thermometer pins S/E on the map (BUG-003)', async () => {
+    const sync = useSync()
+    sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+    const questions = useQuestionStore()
+    questions.askQuestion('thermometer-0.5-miles')
+
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    expect(screen.getByTestId('base-map-stub')).toHaveAttribute('data-pinlabels', 'S,E')
+  })
+
   it('clears misplaced pins so the seeker can re-place before sending', async () => {
     const sync = useSync()
     sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
@@ -674,11 +740,23 @@ describe('MapPanel (MAP-004)', () => {
 
   // ── Line (thermometer) shader (MAP-011) ──
 
-  it('shows a Line tool button in the seeker toolbar', async () => {
+  it('shows the rule-out shade tool in the seeker toolbar', async () => {
     asSeeker()
     render(MapPanel)
     await nextTick()
-    expect(screen.getByTestId('shade-line-btn')).toHaveTextContent(/line/i)
+    expect(screen.getByTestId('shade-line-btn')).toHaveTextContent(/rule out/i)
+  })
+
+  // BUG-005 (issue #37): this tool is a private deduction aid, but its label and
+  // tooltip both said "Thermometer" — indistinguishable from the send-to-hider
+  // tool. The two must not read as the same action.
+  it('does not present the rule-out tool as the thermometer send action', async () => {
+    asSeeker()
+    render(MapPanel)
+    await nextTick()
+    const btn = screen.getByTestId('shade-line-btn')
+    expect(btn).not.toHaveTextContent(/thermometer/i)
+    expect(btn.getAttribute('title') ?? '').toMatch(/not sent to the hider/i)
   })
 
   it('opens the line panel and requests TWO pins when the tool is toggled', async () => {
@@ -692,6 +770,27 @@ describe('MapPanel (MAP-004)', () => {
     const stub = screen.getByTestId('base-map-stub')
     expect(stub).toHaveAttribute('data-placement', 'true')
     expect(stub).toHaveAttribute('data-maxpins', '2')
+  })
+
+  // BUG-003 (issue #36): both two-pin tools are directional, so the map must
+  // label the pins rather than leaving the seeker to infer start/end from the
+  // order they happened to tap.
+  it('labels the two pins S/E for the line tool', async () => {
+    asSeeker()
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('shade-line-btn'))
+    expect(screen.getByTestId('base-map-stub')).toHaveAttribute('data-pinlabels', 'S,E')
+  })
+
+  it('passes no pin labels for the single-pin radius tool', async () => {
+    asSeeker()
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('shade-radius-btn'))
+    expect(screen.getByTestId('base-map-stub')).toHaveAttribute('data-pinlabels', '')
   })
 
   it('commits a line shade after placing start+end pins and applying', async () => {
