@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
-import { getCategoryById, type Question } from '@/types/question'
+import { getCategoryById, QuestionCategoryId, type Question } from '@/types/question'
 
 interface Props {
   question: Question | null
@@ -137,9 +137,16 @@ function handleAsk() {
 
   if (result.success) {
     showConfirmation.value = true
-    confirmationMessage.value = props.isReask
+    const base = props.isReask
       ? "Question re-asked (2x cost)! Waiting for hider's response."
       : "Question asked! Waiting for hider's response."
+    // A thermometer question isn't answerable until the seeker sets the travel
+    // line on the Map tab (BUG-005) — say so here rather than leaving them to
+    // discover the map panel on their own.
+    confirmationMessage.value =
+      props.question.categoryId === QuestionCategoryId.Thermometer
+        ? `${base} Next: set your start and end points on the Map tab.`
+        : base
     emit('asked', {
       questionId: props.question.id,
       cardsDraw: result.cardsDraw!,
@@ -240,6 +247,7 @@ function handleRandomize() {
         <!-- Confirmation message -->
         <div
           v-if="confirmationMessage"
+          data-testid="ask-confirmation"
           class="mb-4 rounded-md bg-green-50 p-3 text-sm text-green-800"
         >
           {{ confirmationMessage }}
