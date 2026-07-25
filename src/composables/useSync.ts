@@ -23,6 +23,7 @@ import type {
   GamePhase,
   Position,
   PublicPlayer,
+  QuestionLogEntry,
   Role,
   ServerMessage,
   Zone,
@@ -69,6 +70,8 @@ export interface SyncSession {
   sendGameEvent(kind: GameEventKind, payload: Record<string, unknown>): void
   /** Subscribe to inbound relayed game events. Returns an unsubscribe fn. */
   onGameEvent(handler: GameEventHandler): () => void
+  /** Subscribe to the server's question log, delivered on every `welcome`. */
+  onQuestionLog(handler: QuestionLogHandler): () => void
   /** Send a clock-sync probe; the reply updates `clockOffset`. */
   syncClock(): void
   /** Best estimate of the server's current epoch ms (local time + offset). */
@@ -83,6 +86,14 @@ export type GameEventHandler = (e: {
   from: string
   payload: Record<string, unknown>
 }) => void
+
+/**
+ * Receives the server's question log on every `welcome` (issue #42) — i.e. on
+ * first connect AND on every reconnect. The log is the authoritative state of
+ * the round, so the handler should rebuild from it rather than merge into what
+ * it already has. An empty array is a meaningful value: nothing asked yet.
+ */
+export type QuestionLogHandler = (log: QuestionLogEntry[]) => void
 
 export function createSyncSession(options: SyncSessionOptions = {}): SyncSession {
   const service = options.service ?? createSyncService('ws')
@@ -115,6 +126,7 @@ export function createSyncSession(options: SyncSessionOptions = {}): SyncSession
   let clockTimer: ReturnType<typeof setInterval> | null = null
 
   const gameEventHandlers = new Set<GameEventHandler>()
+  const questionLogHandlers = new Set<QuestionLogHandler>()
   let unsubscribe: (() => void) | null = null
 
   /** Apply an inbound server message to local state (never echoes outbound). */
@@ -138,6 +150,19 @@ export function createSyncSession(options: SyncSessionOptions = {}): SyncSession
         // (e.g. the set-hider roster). `welcome` also arrives after every
         // reconnect, so this re-arms the probe correctly.
         startClockSync()
+        // Rebuild question state from the server's round log (issue #42). A
+        // refresh used to drop the pending question permanently: the client
+        // persisted to localStorage but never rehydrated, and `game.event` was a
+        // pure relay with nothing recorded to catch up from.
+        //
+        // Handed to subscribers as a whole log rather than replayed as individual
+        // events, so the applier can reset first and treat the server as
+        // authoritative. Replaying event-by-event onto existing state would warn
+        // "state diverged" for every already-applied event on a brief reconnect.
+        // `?? []` tolerates a server predating the field.
+        for (const handler of questionLogHandlers) {
+          handler(msg.questionLog ?? [])
+        }
         break
       case 'player.joined':
         if (!players.value.some((p) => p.id === msg.player.id)) {
@@ -280,6 +305,10 @@ export function createSyncSession(options: SyncSessionOptions = {}): SyncSession
     gameEventHandlers.add(handler)
     return () => gameEventHandlers.delete(handler)
   }
+  function onQuestionLog(handler: QuestionLogHandler): () => void {
+    questionLogHandlers.add(handler)
+    return () => questionLogHandlers.delete(handler)
+  }
   function syncClock(): void {
     const t1 = Date.now()
     pendingProbeT1 = t1
@@ -325,6 +354,7 @@ export function createSyncSession(options: SyncSessionOptions = {}): SyncSession
     setHider,
     sendGameEvent,
     onGameEvent,
+    onQuestionLog,
     syncClock,
     serverNow,
     effectiveElapsedMs,

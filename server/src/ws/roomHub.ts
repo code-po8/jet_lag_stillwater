@@ -1,5 +1,6 @@
 import {
   distanceMeters,
+  type GameEventKind,
   type GamePhase,
   type Position,
   type PublicPlayer,
@@ -12,6 +13,32 @@ const ACTION_TO_PHASE: Record<string, GamePhase> = {
   'start-hiding': 'hiding-period',
   'start-seeking': 'seeking',
   'end-round': 'round-complete',
+}
+
+/**
+ * Event kinds the server records for replay (issue #42). Question state is what
+ * a refresh loses and what both players need to agree on. Cards and curses stay
+ * client-local: a hider's hand is private, so mirroring it server-side would
+ * widen what a compromised client could read for no reconnect benefit.
+ */
+const REPLAYED_EVENT_KINDS: ReadonlySet<string> = new Set<GameEventKind>([
+  'question.asked',
+  'question.answered',
+  'question.vetoed',
+  'question.vector',
+])
+
+/**
+ * Cap on retained events per round. A round realistically sees well under 100
+ * question events; 500 is generous headroom while still bounding memory against
+ * a malicious or buggy client spamming the relay.
+ */
+const MAX_QUESTION_EVENTS = 500
+
+/** One recorded event, replayed verbatim to a (re)connecting client. */
+export interface QuestionEvent {
+  kind: GameEventKind
+  payload: Record<string, unknown>
 }
 
 interface Member {
@@ -54,6 +81,16 @@ export class RoomHub {
   // that key off `phaseStartedAt` measure only in-phase, un-paused time.
   private pausedAccumMs = 0
   private pausedAt: number | null = null
+  // Ordered question events for this round (issue #42). The server records them
+  // so `welcome` can replay them to a (re)connecting client; without this, a
+  // refresh dropped the pending question permanently because `game.event` was a
+  // pure relay and the client's localStorage was never rehydrated.
+  //
+  // Deliberately opaque: we store ordered (kind, payload) pairs and do NOT model
+  // game rules here. Replay goes through the client's existing applyRemoteEvent
+  // path, so the rules have exactly one implementation instead of two that can
+  // drift apart.
+  private questionEvents: QuestionEvent[] = []
 
   constructor(code: string) {
     this.code = code
@@ -85,6 +122,10 @@ export class RoomHub {
     this.paused = false
     this.pausedAccumMs = 0
     this.pausedAt = null
+    // A NEW ROUND starts with a clean question log (issue #42), or a reconnect
+    // would replay the previous round's questions. Only `start-hiding` begins a
+    // round — `start-seeking` is mid-round, where the questions are still live.
+    if (action === 'start-hiding') this.questionEvents = []
     return next
   }
 
@@ -258,6 +299,24 @@ export class RoomHub {
 
   breachedSeekers(): string[] {
     return [...this.breached]
+  }
+
+  /**
+   * Record a relayed game event for replay on (re)connect (issue #42).
+   * Non-question kinds are ignored — see REPLAYED_EVENT_KINDS.
+   */
+  recordGameEvent(kind: GameEventKind, payload: Record<string, unknown>): void {
+    if (!REPLAYED_EVENT_KINDS.has(kind)) return
+    this.questionEvents.push({ kind, payload })
+    // Drop oldest first: the tail is what reconstructs current state.
+    if (this.questionEvents.length > MAX_QUESTION_EVENTS) {
+      this.questionEvents.splice(0, this.questionEvents.length - MAX_QUESTION_EVENTS)
+    }
+  }
+
+  /** Ordered question events for this round. Copy — callers must not mutate. */
+  questionLog(): QuestionEvent[] {
+    return this.questionEvents.map((e) => ({ kind: e.kind, payload: e.payload }))
   }
 
   addRuledOutCells(cells: string[]): void {

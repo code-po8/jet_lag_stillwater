@@ -40,6 +40,7 @@ function makeWelcome(
     paused: false,
     pausedAccumMs: 0,
     pausedAt: null,
+    questionLog: [],
     ...over,
   }
 }
@@ -248,6 +249,117 @@ describe('createSyncSession', () => {
     session.onGameEvent((e) => events.push(e.kind))
     f.emit({ t: 'game.event', kind: 'question.asked', from: 'p9', payload: { questionId: 'q' } })
     expect(events).toEqual(['question.asked'])
+  })
+
+  // Issue #42: a refresh used to lose the pending question entirely. The server
+  // now records the round's question events and `welcome` carries them. The log
+  // is delivered whole (not replayed event-by-event) so the applier can reset and
+  // treat the server as authoritative — replaying onto existing state would warn
+  // "state diverged" for every already-applied event on a brief reconnect.
+  describe('question log delivery on welcome (issue #42)', () => {
+    it('delivers the logged question events to subscribers', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      const logs: unknown[][] = []
+      session.onQuestionLog((log) => logs.push(log))
+
+      f.emit(
+        makeWelcome({
+          questionLog: [
+            { kind: 'question.asked', payload: { questionId: 'radar-0.5-miles' } },
+            {
+              kind: 'question.answered',
+              payload: { questionId: 'radar-0.5-miles', answer: 'yes' },
+            },
+          ],
+        }),
+      )
+
+      expect(logs).toHaveLength(1)
+      expect(logs[0]).toEqual([
+        { kind: 'question.asked', payload: { questionId: 'radar-0.5-miles' } },
+        { kind: 'question.answered', payload: { questionId: 'radar-0.5-miles', answer: 'yes' } },
+      ])
+    })
+
+    it('preserves log order so an answer never lands before its ask', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      let received: Array<{ kind: string }> = []
+      session.onQuestionLog((log) => (received = log))
+
+      f.emit(
+        makeWelcome({
+          questionLog: [
+            { kind: 'question.asked', payload: { questionId: 'thermometer-0.5-miles' } },
+            { kind: 'question.vector', payload: { questionId: 'thermometer-0.5-miles' } },
+            { kind: 'question.answered', payload: { questionId: 'thermometer-0.5-miles' } },
+          ],
+        }),
+      )
+
+      expect(received.map((e) => e.kind)).toEqual([
+        'question.asked',
+        'question.vector',
+        'question.answered',
+      ])
+    })
+
+    it('delivers an EMPTY log too (a meaningful "nothing asked" signal)', async () => {
+      // Must still fire: the applier clears stale local state from it.
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      const logs: unknown[][] = []
+      session.onQuestionLog((log) => logs.push(log))
+      f.emit(makeWelcome({ questionLog: [] }))
+      expect(logs).toEqual([[]])
+    })
+
+    it('tolerates a welcome with no questionLog (older server)', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      const logs: unknown[][] = []
+      session.onQuestionLog((log) => logs.push(log))
+      const w = makeWelcome()
+      delete (w as Partial<typeof w>).questionLog
+      expect(() => f.emit(w)).not.toThrow()
+      expect(logs).toEqual([[]])
+    })
+
+    it('fires again on a RECONNECT welcome, not just the first one', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      const logs: unknown[][] = []
+      session.onQuestionLog((log) => logs.push(log))
+      f.emit(makeWelcome({ questionLog: [] }))
+      f.emit(
+        makeWelcome({ questionLog: [{ kind: 'question.asked', payload: { questionId: 'q' } }] }),
+      )
+      expect(logs).toHaveLength(2)
+      expect(logs[1]).toHaveLength(1)
+    })
+
+    it('still applies the rest of welcome alongside the log', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      f.emit(
+        makeWelcome({
+          phase: 'seeking',
+          questionLog: [{ kind: 'question.asked', payload: { questionId: 'q' } }],
+        }),
+      )
+      expect(session.phase.value).toBe('seeking')
+    })
+
+    it('unsubscribes cleanly', async () => {
+      const session = createSyncSession({ service: f.svc })
+      await session.connect({ url: 'ws://x', code: 'ABCD', rejoinToken: 't' })
+      const logs: unknown[][] = []
+      const off = session.onQuestionLog((log) => logs.push(log))
+      off()
+      f.emit(makeWelcome({ questionLog: [] }))
+      expect(logs).toEqual([])
+    })
   })
 
   it('reconciles paused state from welcome (mid-pause (re)connect)', async () => {

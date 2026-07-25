@@ -25,7 +25,7 @@ import { useQuestionStore } from '@/stores/questionStore'
 import { useCardStore } from '@/stores/cardStore'
 import { useSync } from './useSync'
 import { useGeolocation } from './useGeolocation'
-import type { GameEventKind } from '@/services/sync/protocol'
+import type { GameEventKind, QuestionLogEntry } from '@/services/sync/protocol'
 
 /** Common shape of the precondition-guarded store actions we replay. */
 type ApplyResult = { success: boolean; error?: string }
@@ -225,7 +225,33 @@ function createQuestionCurseSync() {
     }
   }
 
+  /**
+   * Rebuild question state from the server's round log (issue #42).
+   *
+   * The server is authoritative here, so this REBUILDS rather than merges: reset
+   * first, then replay. That buys two things a merge can't —
+   *  - idempotence: a brief WS drop re-delivers `welcome` while local state is
+   *    already correct, and a merge would hit the store's duplicate guards and
+   *    log a "state diverged" warning for every event;
+   *  - convergence: a stale local question the server doesn't know about (an
+   *    abandoned round left in localStorage) is dropped instead of lingering.
+   *
+   * Replay goes through `applyRemoteEvent`, the same path a live relay uses, so
+   * the rules have exactly one implementation. `applyingRemote` stays set
+   * throughout, so nothing here echoes back to the server.
+   */
+  function applyQuestionLog(log: QuestionLogEntry[]) {
+    applyingRemote = true
+    try {
+      questions.reset()
+    } finally {
+      applyingRemote = false
+    }
+    for (const entry of log) applyRemoteEvent(entry.kind, entry.payload)
+  }
+
   const stop = sync.onGameEvent(({ kind, payload }) => applyRemoteEvent(kind, payload))
+  const stopLog = sync.onQuestionLog(applyQuestionLog)
 
   return {
     askQuestion,
@@ -237,7 +263,13 @@ function createQuestionCurseSync() {
     activateCurse,
     triggerTimeTrap,
     applyRemoteEvent,
-    stopQuestionCurseSync: stop,
+    applyQuestionLog,
+    // Tear down BOTH subscriptions — leaving the log handler attached would let
+    // a stale instance rebuild the store on the next welcome (issue #42).
+    stopQuestionCurseSync: () => {
+      stop()
+      stopLog()
+    },
   }
 }
 

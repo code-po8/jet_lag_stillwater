@@ -248,4 +248,60 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await hostCtx.close()
     await joinCtx.close()
   })
+
+  // Issue #42: the hider refreshing mid-question lost the question entirely.
+  // The client persisted to localStorage but never rehydrated, and `game.event`
+  // was a fire-and-forget relay with no server-side record — so the reconnecting
+  // socket had nothing to catch up from. The server now records the round's
+  // question events and replays them in `welcome`.
+  test('hider refreshes mid-question → the pending question survives', async ({ browser }) => {
+    const hostCtx = await browser.newContext({
+      permissions: ['geolocation'],
+      geolocation: { latitude: 36.1223, longitude: -97.0687 },
+    })
+    const joinCtx = await browser.newContext()
+
+    const { page: seeker, code } = await createHost(hostCtx, 'Hank')
+    const hider = await joinRoom(joinCtx, code, 'Sam')
+
+    await expect(seeker.getByTestId('lobby-roster')).toContainText('Sam')
+    await seeker.getByTestId('lobby-roster').getByRole('button', { name: 'Sam' }).click()
+    await expect(seeker.getByTestId('start-game-btn')).toBeEnabled()
+    await expect(hider.getByTestId('lobby-roster')).toContainText('HIDER', { timeout: 15_000 })
+    await seeker.getByTestId('start-game-btn').click()
+    await expect(seeker).toHaveURL(/\/game/)
+    await expect(hider).toHaveURL(/\/game/)
+
+    // Into SEEKING so questions unlock.
+    await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'Admin' }).click()
+    await seeker.getByTestId('admin-end-hiding-btn').click()
+    await seeker.getByTestId('admin-end-hiding-confirm-btn').click()
+
+    // Seeker asks; the hider sees the prompt.
+    await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'Questions' }).click()
+    const tile = seeker.getByTestId(`question-tile-${RADAR_QUESTION_ID}`)
+    await expect(tile).toBeEnabled({ timeout: 15_000 })
+    await tile.click()
+    await expect(seeker.getByTestId('ask-question-modal')).toBeVisible()
+    await seeker.getByRole('button', { name: 'Ask', exact: true }).click()
+    await expect(hider.getByTestId('hider-answer-prompt')).toBeVisible({ timeout: 15_000 })
+
+    // ── The bug: the hider refreshes WITHOUT answering. ──
+    await hider.reload()
+
+    // The question must still be there and still answerable.
+    await expect(hider.getByTestId('hider-answer-prompt')).toBeVisible({ timeout: 15_000 })
+    await expect(hider.getByTestId('hider-answer-question')).not.toBeEmpty()
+    await hider.getByTestId('hider-answer-yes').click()
+
+    // And the answer still reaches the seeker, proving the rebuilt state is live
+    // rather than a display-only artifact.
+    await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'History' }).click()
+    await expect(seeker.getByTestId(`history-item-${RADAR_QUESTION_ID}`)).toContainText(/yes/i, {
+      timeout: 15_000,
+    })
+
+    await hostCtx.close()
+    await joinCtx.close()
+  })
 })

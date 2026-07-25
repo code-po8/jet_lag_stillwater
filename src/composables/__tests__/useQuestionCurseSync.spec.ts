@@ -1,10 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useQuestionCurseSync, __resetQuestionCurseSync } from '../useQuestionCurseSync'
 import { useRoomStore } from '@/stores/roomStore'
 import { useQuestionStore } from '@/stores/questionStore'
-import { useSync, __resetSyncSession } from '@/composables/useSync'
+import {
+  useSync,
+  createSyncSession,
+  __resetSyncSession,
+  __setSyncSession,
+} from '@/composables/useSync'
 import { useGeolocation, __resetGeolocation } from '@/composables/useGeolocation'
+import type { SyncService, SyncStatus } from '@/services/sync/syncService'
+import type { QuestionLogEntry, ServerMessage } from '@/services/sync/protocol'
 
 // A real radar question id from the data set.
 const RADAR_Q = 'radar-0.5-miles'
@@ -357,5 +365,158 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     bridge.applyRemoteEvent('question.vector', { questionId: THERMO_Q, start, end: { lat: 'x' } })
 
     expect(questions.pendingQuestion?.thermometerVector).toBeUndefined()
+  })
+})
+
+/**
+ * Issue #42: question state was lost on refresh. The server now records the
+ * round's question events and delivers them in `welcome`; the bridge rebuilds
+ * from that log, treating the server as authoritative.
+ */
+describe('question log replay (issue #42)', () => {
+  /** A fake service whose `emit` delivers inbound server messages. */
+  function fakeService() {
+    const handlers = new Set<(m: ServerMessage) => void>()
+    const status = ref<SyncStatus>('connected')
+    const svc: SyncService = {
+      status,
+      connect: vi.fn(async () => {
+        status.value = 'connected'
+      }),
+      disconnect: vi.fn(),
+      send: vi.fn(),
+      onMessage: vi.fn((h) => {
+        handlers.add(h)
+        return () => handlers.delete(h)
+      }),
+    }
+    return { svc, emit: (m: ServerMessage) => handlers.forEach((h) => h(m)) }
+  }
+
+  /** Deliver a `welcome` carrying `log`, exactly as the server would. */
+  function emitWelcome(f: ReturnType<typeof fakeService>, log: QuestionLogEntry[]) {
+    f.emit({
+      t: 'welcome',
+      you: { id: 'h1', name: 'Hank', role: 'hider', isHost: false, connected: true },
+      players: [{ id: 'h1', name: 'Hank', role: 'hider', isHost: false, connected: true }],
+      phase: 'seeking',
+      phaseStartedAt: null,
+      zone: null,
+      paused: false,
+      pausedAccumMs: 0,
+      pausedAt: null,
+      questionLog: log,
+    })
+  }
+
+  let f: ReturnType<typeof fakeService>
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    __resetSyncSession()
+    __resetQuestionCurseSync()
+    __resetGeolocation()
+    // Install a sync singleton wired to a controllable fake service, then open
+    // the connection so its onMessage handler is registered.
+    f = fakeService()
+    const session = createSyncSession({ service: f.svc })
+    __setSyncSession(session)
+    void session.connect({ url: 'ws://x/ws', code: 'ABCD', rejoinToken: 'tok' })
+  })
+  afterEach(() => {
+    __resetSyncSession()
+    __resetQuestionCurseSync()
+    __resetGeolocation()
+  })
+
+  function enterRoom() {
+    const room = useRoomStore()
+    room.code = 'ABCD'
+    room.rejoinToken = 'tok'
+    room.self = { id: 'h1', name: 'Hank', role: 'hider', isHost: false, connected: true }
+  }
+
+  it('rebuilds a pending question from the log (the refresh case)', () => {
+    enterRoom()
+    const questions = useQuestionStore()
+    useQuestionCurseSync() // subscribes
+    expect(questions.pendingQuestion).toBeNull()
+
+    emitWelcome(f, [{ kind: 'question.asked', payload: { questionId: RADAR_Q } }])
+
+    expect(questions.pendingQuestion?.questionId).toBe(RADAR_Q)
+  })
+
+  it('rebuilds an answered question with its thermometer vector', () => {
+    enterRoom()
+    const questions = useQuestionStore()
+    useQuestionCurseSync()
+    const THERMO = 'thermometer-0.5-miles'
+
+    emitWelcome(f, [
+      { kind: 'question.asked', payload: { questionId: THERMO } },
+      {
+        kind: 'question.vector',
+        payload: {
+          questionId: THERMO,
+          start: { lat: 36.12, lng: -97.07 },
+          end: { lat: 36.13, lng: -97.06 },
+        },
+      },
+    ])
+
+    expect(questions.pendingQuestion?.thermometerVector).toEqual({
+      start: { lat: 36.12, lng: -97.07 },
+      end: { lat: 36.13, lng: -97.06 },
+    })
+  })
+
+  it('is idempotent — replaying the same log twice does not duplicate state', () => {
+    // A brief WS drop re-delivers `welcome` while local state is already correct.
+    // Without a reset-first rebuild, the second replay would be rejected by the
+    // store's duplicate guards and log "state diverged" warnings.
+    enterRoom()
+    const questions = useQuestionStore()
+    useQuestionCurseSync()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const log = [
+      { kind: 'question.asked' as const, payload: { questionId: RADAR_Q } },
+      { kind: 'question.answered' as const, payload: { questionId: RADAR_Q, answer: 'yes' } },
+    ]
+    emitWelcome(f, log)
+    emitWelcome(f, log)
+
+    expect(questions.askedQuestions.filter((q) => q.questionId === RADAR_Q)).toHaveLength(1)
+    expect(questions.pendingQuestion).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('drops local question state the server does not know about', () => {
+    // The server is authoritative. A stale local question (e.g. from a previous
+    // round left in localStorage) must not survive a reconnect.
+    enterRoom()
+    const questions = useQuestionStore()
+    useQuestionCurseSync()
+    questions.askQuestion(RADAR_Q)
+    expect(questions.pendingQuestion).not.toBeNull()
+
+    emitWelcome(f, []) // server says: nothing asked this round
+
+    expect(questions.pendingQuestion).toBeNull()
+    expect(questions.askedQuestions).toEqual([])
+  })
+
+  it('does not re-broadcast the replayed events (no echo storm)', () => {
+    enterRoom()
+    const sync = useSync()
+    const spy = vi.spyOn(sync, 'sendGameEvent')
+    useQuestionCurseSync()
+
+    emitWelcome(f, [{ kind: 'question.asked', payload: { questionId: RADAR_Q } }])
+
+    expect(spy).not.toHaveBeenCalled()
   })
 })
