@@ -490,7 +490,9 @@ describe('BaseMap (MAP-001)', () => {
       render(BaseMap, {
         props: {
           leaflet: fake.L as never,
-          askedFromMarkers: [{ id: 'q1', lat: at.lat, lng: at.lng, label: 'Thermometer asked here' }],
+          askedFromMarkers: [
+            { id: 'q1', lat: at.lat, lng: at.lng, label: 'Thermometer asked here' },
+          ],
           thermometerVectors: [vector(at, { lat: 36.13, lng: -97.06 })],
         },
       })

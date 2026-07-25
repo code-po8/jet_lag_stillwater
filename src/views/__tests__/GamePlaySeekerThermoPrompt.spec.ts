@@ -128,7 +128,11 @@ describe('seeker thermometer prompt (BUG-005)', () => {
     await nextTick()
     expect(screen.getByTestId('thermo-line-prompt')).toBeInTheDocument()
 
-    questions.setThermometerVector(THERMO_Q, { lat: 36.12, lng: -97.07 }, { lat: 36.13, lng: -97.06 })
+    questions.setThermometerVector(
+      THERMO_Q,
+      { lat: 36.12, lng: -97.07 },
+      { lat: 36.13, lng: -97.06 },
+    )
     await nextTick()
 
     expect(screen.queryByTestId('thermo-line-prompt')).toBeNull()

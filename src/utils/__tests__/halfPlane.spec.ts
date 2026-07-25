@@ -135,16 +135,16 @@ describe('screenBearing (BUG-004)', () => {
   })
 
   it('returns -90° (i.e. 270°) for due-west travel', () => {
-    expect(Math.abs(screenBearing(start, { lat: start.lat, lng: start.lng - 0.01 }))).toBeCloseTo(
-      90,
-      3,
-    )
+    const b = screenBearing(start, { lat: start.lat, lng: start.lng - 0.01 })
+    expect(b).not.toBeNull()
+    expect(Math.abs(b!)).toBeCloseTo(90, 3)
   })
 
   it('accounts for longitude convergence, so a 45° diagonal is not naive', () => {
     // Equal degree steps in lat and lng are NOT a 45° screen angle at this
-    // latitude — a degree of longitude is shorter. Bearing must exceed 45°
-    // only slightly less than... i.e. the east component shrinks by cos(lat).
+    // latitude: a degree of longitude spans less ground than a degree of
+    // latitude, so the east component shrinks by cos(lat) and the bearing
+    // lands north of the diagonal.
     const b = screenBearing(start, { lat: start.lat + 0.01, lng: start.lng + 0.01 })
     expect(b).toBeGreaterThan(0)
     expect(b).toBeLessThan(45)
