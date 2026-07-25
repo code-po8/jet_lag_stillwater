@@ -190,7 +190,12 @@ describe('MapPanel (MAP-004)', () => {
     expect(banner).toHaveAttribute('role', 'alert')
   })
 
-  it('advances the game to end-game on first breach during seeking', async () => {
+  // BUG-006 (issue #38): the end-game transition deliberately does NOT live in
+  // this component. MapPanel is only mounted on the Map tab, so owning the
+  // transition here meant a breach arriving on any other tab was dropped and the
+  // round never ended. It moved to the always-mounted GamePlayView — see
+  // GamePlayBreachEndGame.spec.ts.
+  it('does NOT own the end-game transition (it must not depend on the map tab)', async () => {
     const game = useGameStore()
     game.currentPhase = GamePhase.Seeking
     const sync = useSync()
@@ -199,7 +204,7 @@ describe('MapPanel (MAP-004)', () => {
     await nextTick()
     sync.breachedSeekers.value = ['s2'] // breach arrives
     await nextTick()
-    expect(game.currentPhase).toBe(GamePhase.EndGame)
+    expect(game.currentPhase).toBe(GamePhase.Seeking)
   })
 
   it('passes breached=true to the map for the hider so the zone pulses red', async () => {
@@ -244,19 +249,9 @@ describe('MapPanel (MAP-004)', () => {
       expect(screen.getByTestId('base-map-stub').getAttribute('data-breached')).toBe('false')
     })
 
-    it('still advances the game to end-game for a seeker (phase is not gated)', async () => {
-      // Only the *display* is role-gated; the phase transition must still happen
-      // on whichever client is watching, exactly as before.
-      const game = useGameStore()
-      game.currentPhase = GamePhase.Seeking
-      const sync = useSync()
-      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
-      render(MapPanel)
-      await nextTick()
-      sync.breachedSeekers.value = ['s1']
-      await nextTick()
-      expect(game.currentPhase).toBe(GamePhase.EndGame)
-    })
+    // The companion assertion — that role gating doesn't block the phase change
+    // for a seeker — now lives in GamePlayBreachEndGame.spec.ts, alongside the
+    // watcher itself (BUG-006).
   })
 
   it('shows the shading toolbar (with text labels) for a seeker', async () => {

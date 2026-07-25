@@ -4,7 +4,7 @@
  * bus stop to declare a ¼-mile zone (synced via zone.set); everyone sees the
  * declared zone drawn on the map and described in a labeled sheet.
  */
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import BaseMap, {
   type PlayerMarker,
   type BusStop,
@@ -17,7 +17,6 @@ import { useGeolocation } from '@/composables/useGeolocation'
 import { useShading } from '@/composables/useShading'
 import { useVectorShades, type LatLng } from '@/composables/useVectorShades'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
-import { useGameStore, GamePhase } from '@/stores/gameStore'
 import { useQuestionStore } from '@/stores/questionStore'
 import { getCategoryById, QuestionCategoryId } from '@/types/question'
 import {
@@ -33,7 +32,6 @@ import poiGeo from '../assets/map/stillwater-poi.json'
 const { zone, hasZone, setFromBusStop } = useZone()
 const sync = useSync()
 const geo = useGeolocation()
-const gameStore = useGameStore()
 const questionStore = useQuestionStore()
 const { cells: shadedCells, shadeFreehand, autoShadeRadar, unshadeLocal } = useShading()
 const vectorShades = useVectorShades()
@@ -256,19 +254,15 @@ const isBreached = computed(() => sync.breachedSeekers.value.length > 0)
 
 // BUG-002 (issue #35): the breach alert is the HIDER's private signal. A seeker
 // who happens to walk through the zone must get no hint of it — the banner and
-// the red pulsing circle would both hand them the hider's position. Note this
-// gates the *display* only; `isBreached` still drives the phase transition
-// below, which must fire on whichever client is watching the map.
+// the red pulsing circle would both hand them the hider's position.
 // Fails closed: before the WS welcome lands `role` is null, and showing the
 // banner in that window could leak to a seeker mid-reconnect.
 const showBreach = computed(() => isBreached.value && isHider.value)
 
-// When the first breach arrives during seeking, advance to end-game.
-watch(isBreached, (breached) => {
-  if (breached && gameStore.currentPhase === GamePhase.Seeking) {
-    gameStore.enterHidingZone()
-  }
-})
+// The end-game transition deliberately does NOT live here (BUG-006, issue #38):
+// this component is only mounted on the Map tab, so a breach arriving while the
+// player was on any other tab was silently dropped. It now lives in the
+// always-mounted GamePlayView.
 
 // Build position markers from the synced positions + roster. The server already
 // withholds the hider's position from seekers (SYNC-003), so a seeker's
