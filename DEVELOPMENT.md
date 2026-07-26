@@ -207,6 +207,26 @@ sweeper (`server/src/db/sweeper.ts`) evicts rooms past their `expires_at`.
   `network_mode: "none"`, which kills the common postinstall exfiltration /
   second-stage download path.
 
+> **Caveat — `test-server` is not a faithful CI reproduction.** The compose
+> services bind-mount the whole repo (`./:/app`), so the ROOT `node_modules` is
+> visible at `/app/node_modules` and Node's resolution walks up into it. A
+> backend dependency that is missing from `server/package.json` but present at
+> the root will therefore resolve locally and fail in CI, which installs
+> `server/` in isolation via `npm --prefix server ci`. This bit us with
+> `@vitest/coverage-v8`.
+>
+> When adding or changing a **backend dependency**, verify the way CI does:
+>
+> ```bash
+> docker run --rm -v "$PWD:/w" -w /w node:22-bookworm-slim bash -c '
+>   npm --prefix shared ci --ignore-scripts &&
+>   npm --prefix server ci --ignore-scripts &&
+>   cd server && npx vitest run --coverage'
+> ```
+>
+> No root `node_modules` is installed there, so a missing declaration fails
+> immediately rather than at CI.
+
 ### Verifying the sandbox (sentinel)
 
 A sentinel proves the two guarantees — host home unreadable, no network:
