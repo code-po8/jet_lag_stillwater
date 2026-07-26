@@ -39,8 +39,20 @@ jobs:
       - name: Run type check
         run: npm run type-check
 
-      - name: Run unit tests
-        run: npm run test:unit -- --run
+      - name: Run unit tests with coverage
+        # Runs the same suite as `test:unit --run`, but with coverage so the
+        # thresholds in vitest.config.ts are ENFORCED (issue #45). Previously
+        # coverage was configured but never measured in CI, so it could regress
+        # freely. A drop below the threshold exits non-zero and fails the build.
+        run: npm run test:coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-frontend
+          path: coverage/
+          retention-days: 14
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
@@ -79,6 +91,44 @@ jobs:
 
       - name: Smoke test the api image
         run: scripts/smoke-api.sh
+
+  # Backend unit tests + coverage (issue #45).
+  #
+  # These 113 tests previously ran ONLY on a developer's machine — CI never
+  # invoked them, so a backend regression could merge with every check green.
+  # The WS gateway and RoomHub (question log, breach detection, hider
+  # withholding) are all covered here.
+  test-server:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (shared + server)
+        run: |
+          npm --prefix shared ci
+          npm --prefix server ci
+
+      - name: Type check
+        run: npm --prefix server run type-check
+
+      - name: Run backend tests with coverage
+        run: npm --prefix server run test:coverage
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-server
+          path: server/coverage/
+          retention-days: 14
 
   # Full-stack 2-browser multiplayer E2E: real WS server + Postgres. Separate
   # job so the fast `test` job doesn't carry a database, and this heavier stack

@@ -207,6 +207,26 @@ sweeper (`server/src/db/sweeper.ts`) evicts rooms past their `expires_at`.
   `network_mode: "none"`, which kills the common postinstall exfiltration /
   second-stage download path.
 
+> **Caveat — `test-server` is not a faithful CI reproduction.** The compose
+> services bind-mount the whole repo (`./:/app`), so the ROOT `node_modules` is
+> visible at `/app/node_modules` and Node's resolution walks up into it. A
+> backend dependency that is missing from `server/package.json` but present at
+> the root will therefore resolve locally and fail in CI, which installs
+> `server/` in isolation via `npm --prefix server ci`. This bit us with
+> `@vitest/coverage-v8`.
+>
+> When adding or changing a **backend dependency**, verify the way CI does:
+>
+> ```bash
+> docker run --rm -v "$PWD:/w" -w /w node:22-bookworm-slim bash -c '
+>   npm --prefix shared ci --ignore-scripts &&
+>   npm --prefix server ci --ignore-scripts &&
+>   cd server && npx vitest run --coverage'
+> ```
+>
+> No root `node_modules` is installed there, so a missing declaration fails
+> immediately rather than at CI.
+
 ### Verifying the sandbox (sentinel)
 
 A sentinel proves the two guarantees — host home unreadable, no network:
@@ -376,10 +396,41 @@ npm run test:e2e -- tests/e2e/home.spec.ts
 ### Test Coverage
 
 ```bash
-npm run test:unit:coverage
+docker compose run --rm test npm run test:coverage          # frontend + shared
+docker compose run --rm test-server npm run test:coverage   # backend
 ```
 
-Coverage report will be generated in `coverage/` directory. Open `coverage/index.html` in a browser to view.
+HTML report in `coverage/` (frontend) and `server/coverage/` (backend). Open
+`coverage/index.html` to browse it.
+
+**Thresholds are enforced in CI** (issue #45). Both runs fail with a non-zero
+exit if coverage drops below the configured floor, so a regression breaks the
+build rather than sliding through unnoticed.
+
+| Suite    | Statements | Branches | Functions | Lines | Config                    |
+| -------- | ---------- | -------- | --------- | ----- | ------------------------- |
+| Frontend | 87.5       | 79       | 90        | 89    | `vitest.config.ts`        |
+| Backend  | 85.5       | 80.5     | 82        | 87    | `server/vitest.config.ts` |
+
+These are a **ratchet**, not a target. They were set ~1pt under the measured
+values at the time so normal churn doesn't trip the build while a real
+regression does. Raise them as coverage improves — that is the point.
+
+Two categories are deliberately excluded rather than chased, because tests that
+exist only to move the number are worse than an honest exclusion:
+
+- **Bootstrap / type-only modules** — `main.ts`, `App.vue`, `router/index.ts`,
+  `services/sync/protocol.ts` (a pure `export type` re-export), plus the
+  server's `index.ts`, `server.ts`, and `db/pool.ts`.
+- **DB-backed server modules** — `rooms/routes.ts`, `rooms/repository.ts`,
+  `db/auth.ts`, `db/migrate.ts`. These _are_ tested, by the `*.itest.ts` suite
+  against a real Postgres (`docker compose run --rm itest-server`), which the
+  unit run excludes. Counting them in the unit threshold would report ~0% for
+  well-tested code and push toward redundant mock-heavy tests.
+
+Note that coverage measures which lines _ran_, not whether anything was
+asserted — see #45 for the mutation-testing follow-up, motivated by #42, where a
+covered-but-never-called function still cost users their data.
 
 ---
 
