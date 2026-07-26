@@ -5283,7 +5283,55 @@ the game.
   submitted geometry, side still required, hidden when unanswered, hidden for the
   hider), `BaseMap.spec.ts` (+2: uniform fill opacity across shapes, pane carries
   the dimming), `rehydrateOnLoad.spec.ts` (+1: restored on app load).
-  Full suite: 77 files / 1864 tests green; 84 offline E2E; 10 multiplayer E2E.
+  Full suite: 77 files / 1846 tests green; 84 offline E2E; 11 multiplayer E2E.
+
+---
+
+### THERMO-006: Full-Flow Multiplayer E2E
+
+**Status:** `complete`
+**Depends On:** THERMO-001..005
+
+**Story:** As a developer, I need one E2E that walks the whole thermometer flow
+start to finish across two browsers, so the nine steps are verified to compose —
+not just to work individually.
+
+**Acceptance Criteria:**
+
+- [x] A single multiplayer E2E covers all nine steps in order
+- [x] Asserts the pieces only a real Leaflet render can show: the travel arrow,
+      the perpendicular divider, and the accumulated shading
+- [x] Asserts the response timer runs on **both** devices and agrees
+- [x] Asserts the shading survives a page reload
+- [x] Asserts a second exclusion **unions** with the first rather than replacing it
+
+**Size:** M
+
+**Implementation Notes:**
+
+- New `tests/e2e/multiplayer/thermometer-flow.spec.ts`. Deliberately one long
+  test rather than nine: the flow's value is that the steps **compose**, and
+  several assertions (timer still running, shade surviving a refresh, exclusions
+  accumulating) only mean anything against state the earlier steps built up.
+- **Three gaps the existing E2E left**, now covered: the response timer had no
+  E2E assertion at all; the map assertions checked only the two pins, not the
+  arrow or the divider; and the union rendering was unit-tested only — never
+  verified against real Leaflet, where the pane-opacity fix actually has to work.
+- **Added `className` hooks** (`thermo-travel-line`, `thermo-divider`,
+  `vector-shade`) — an SVG path is otherwise anonymous in the rendered DOM, so
+  these assertions were simply not expressible before.
+- **Also covers pin DRAGGING**, which no test exercised: the E2E drags the end
+  pin and asserts the measured distance tracks it.
+
+**Bug found and fixed:** the rule-out prompt stayed on screen for the rest of the
+game once a thermometer was answered, overlapping the tool panels beneath it —
+which made the radius tool's **Apply button unclickable**. A pure-unit suite
+could not have caught this: it is a layout overlap that only exists once both
+panels render at real sizes. The prompt now dismisses once a shade has been
+applied for that answer, **derived from the persisted shades** rather than an
+in-memory flag, so the dismissal survives the reload a PWA update forces. Covered
+by 4 new `MapPanel.spec.ts` tests, including one asserting the prompt is NOT
+dismissed when the seeker opened the tool but applied nothing.
 
 ---
 
@@ -5307,8 +5355,8 @@ the game.
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| 16: Thermometer Question Flow  | 5       | 5        | 0         |
-| **Total**                      | **91**  | **76**   | **15**    |
+| 16: Thermometer Question Flow  | 6       | 6        | 0         |
+| **Total**                      | **92**  | **77**   | **15**    |
 
 ---
 
@@ -5331,7 +5379,7 @@ Epic 16 ✅ was a strictly sequential chain, independent of the backend track (i
 built on the already-complete QSYNC + MAP-011 foundations):
 
 ```
-THERMO-001 ✅ ─→ THERMO-002 ✅ ─→ THERMO-003 ✅ ─→ THERMO-004 ✅ ─→ THERMO-005 ✅
+THERMO-001 ✅ ─→ THERMO-002 ✅ ─→ THERMO-003 ✅ ─→ THERMO-004 ✅ ─→ THERMO-005 ✅ ─→ THERMO-006 ✅
 ```
 
 ```

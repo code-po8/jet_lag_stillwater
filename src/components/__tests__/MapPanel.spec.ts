@@ -903,6 +903,71 @@ describe('MapPanel (MAP-004)', () => {
       expect((shades.shades.value[0] as { side: string }).side).toBe('toward')
     })
 
+    // The prompt used to stay on screen for the rest of the game once a
+    // thermometer had been answered, overlapping the tool panels beneath it —
+    // which made the radius tool's Apply button unclickable. Surfaced by the
+    // full-flow multiplayer E2E.
+    // The prompt used to stay on screen for the rest of the game once a
+    // thermometer had been answered, sitting on top of the tool panels beneath
+    // it — which made the radius tool's Apply button unclickable. Surfaced by
+    // the full-flow multiplayer E2E.
+    it('stops offering the rule-out once a shade has been applied for it', async () => {
+      seekerWithAnsweredThermo()
+      render(MapPanel)
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('thermo-ruleout-btn'))
+      await fireEvent.click(screen.getByTestId('line-apply-btn'))
+      // Close the tool so the prompt's own v-if is no longer suppressed by it —
+      // this is what makes the assertion about the SHADE, not the open panel.
+      await fireEvent.click(screen.getByTestId('shade-line-btn'))
+      await nextTick()
+
+      expect(screen.queryByTestId('line-panel')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('thermo-ruleout-prompt')).not.toBeInTheDocument()
+    })
+
+    it('still offers it if the seeker opened the tool but applied nothing', async () => {
+      seekerWithAnsweredThermo()
+      render(MapPanel)
+      await nextTick()
+
+      // Opened, then abandoned without applying — the answer is still unhandled.
+      await fireEvent.click(screen.getByTestId('thermo-ruleout-btn'))
+      await fireEvent.click(screen.getByTestId('shade-line-btn'))
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-ruleout-prompt')).toBeInTheDocument()
+    })
+
+    // The dismissal is derived from the persisted shades, so it survives the
+    // reload that a PWA update forces — an in-memory flag would resurrect the
+    // prompt every time.
+    it('stays dismissed across a remount once the shade exists', async () => {
+      const questions = seekerWithAnsweredThermo()
+      const shades = useVectorShades()
+      // As if applied in an earlier session and restored from storage.
+      shades.addLineShade(START, END, 'away')
+      expect(questions.askedQuestions).toHaveLength(1)
+
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.queryByTestId('thermo-ruleout-prompt')).not.toBeInTheDocument()
+    })
+
+    it('offers it for a DIFFERENT question whose vector has no shade yet', async () => {
+      seekerWithAnsweredThermo()
+      const shades = useVectorShades()
+      // A shade for unrelated geometry must not suppress this answer's prompt.
+      shades.addLineShade({ lat: 35.0, lng: -98.0 }, { lat: 35.1, lng: -98.1 }, 'away')
+
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-ruleout-prompt')).toBeInTheDocument()
+    })
+
     it('does not offer a rule-out for an unanswered thermometer', async () => {
       const sync = useSync()
       sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }

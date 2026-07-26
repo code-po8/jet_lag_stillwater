@@ -682,10 +682,18 @@ function drawThermometerVectors() {
         weight: 3,
         opacity: 0.9,
         dashArray: '6 6',
+        className: 'thermo-travel-line',
       })
       // Solid, lighter line so the boundary reads distinctly from the travel line.
+      // `className` is the only hook an E2E has on an SVG path — without it the
+      // divider is indistinguishable from the travel line in the rendered DOM.
       const divider = dividerPts
-        ? leaflet.polyline(dividerPts, { color: THERMO_DIVIDER, weight: 2, opacity: 0.85 })
+        ? leaflet.polyline(dividerPts, {
+            color: THERMO_DIVIDER,
+            weight: 2,
+            opacity: 0.85,
+            className: 'thermo-divider',
+          })
         : null
       const start = leaflet.marker(startLL, {
         icon: thermoPinIcon(leaflet, 'S', THERMO_START_PIN),
@@ -850,6 +858,9 @@ const VECTOR_SHADE_STYLE = {
   fillColor: '#475569',
   fillOpacity: 1,
   pane: VECTOR_SHADE_PANE,
+  // Hook for asserting the accumulated union in a real browser (THERMO-005) —
+  // an SVG path is otherwise anonymous in the rendered DOM.
+  className: 'vector-shade',
 }
 // A generous span (deg) for the "outside" mask and (later) half-planes — large
 // enough to cover the whole playable area at Stillwater's scale.

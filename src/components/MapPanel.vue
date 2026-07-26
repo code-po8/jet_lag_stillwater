@@ -174,6 +174,26 @@ const canApplyLine = computed(
 // guessing it for them would silently corrupt their map.
 
 /** The most recent answered thermometer question that carries a vector. */
+/**
+ * Whether a line shade has already been committed for this exact start→end
+ * pair, i.e. the seeker has acted on that answer.
+ *
+ * Derived from the PERSISTED shades rather than tracked in a local ref: the
+ * prompt has to stay dismissed across a refresh, and the shade the seeker
+ * applied is already the durable record of that decision. A parallel in-memory
+ * list would resurrect the prompt on every reload.
+ */
+function hasShadeFor(v: { start: LatLng; end: LatLng }): boolean {
+  return vectorShades.shades.value.some(
+    (s) =>
+      s.kind === 'line' &&
+      s.start.lat === v.start.lat &&
+      s.start.lng === v.start.lng &&
+      s.end.lat === v.end.lat &&
+      s.end.lng === v.end.lng,
+  )
+}
+
 const answeredThermometer = computed(() => {
   if (!isSeeker.value) return null
   const asked = questionStore.askedQuestions
@@ -181,6 +201,9 @@ const answeredThermometer = computed(() => {
     const q = asked[i]!
     if (q.categoryId !== QuestionCategoryId.Thermometer) continue
     if (!q.thermometerVector || !q.answer) continue
+    // Already ruled out from — don't keep offering it (and don't keep the panel
+    // sitting on top of the tools beneath it).
+    if (hasShadeFor(q.thermometerVector)) return null
     return q
   }
   return null
