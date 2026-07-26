@@ -290,11 +290,38 @@ npm run lint && npm run type-check && npm run test:unit && npm run test:e2e
 
 ### Test Types
 
-| Type        | Tool                     | Location                      | Purpose                                |
-| ----------- | ------------------------ | ----------------------------- | -------------------------------------- |
-| Unit        | Vitest                   | `src/**/__tests__/*.test.ts`  | Test functions/components in isolation |
-| Integration | Vitest + Testing Library | `tests/integration/*.test.ts` | Test component interactions            |
-| E2E         | Playwright               | `tests/e2e/*.spec.ts`         | Test full user flows in real browser   |
+| Type         | Tool                     | Location                      | Purpose                                          |
+| ------------ | ------------------------ | ----------------------------- | ------------------------------------------------ |
+| Unit         | Vitest                   | `src/**/__tests__/*.test.ts`  | Test functions/components in isolation           |
+| Integration  | Vitest + Testing Library | `tests/integration/*.test.ts` | Test component interactions                      |
+| E2E          | Playwright               | `tests/e2e/*.spec.ts`         | Test full user flows in real browser             |
+| Deploy smoke | Docker + curl            | `scripts/smoke-*.sh`          | Boot the production images and assert they serve |
+
+### Deploy smoke tests
+
+```bash
+scripts/smoke-web.sh   # builds Dockerfile.web, boots it, checks it serves
+scripts/smoke-api.sh   # builds server/Dockerfile, boots it, checks /health
+```
+
+Every other suite validates **source**. These validate the **artifact Railway
+deploys** — they are the only layer that runs `Dockerfile.web` / `server/Dockerfile`
+and proves the container actually starts and answers.
+
+That distinction is not academic. A `serve.json` containing `"//"` comment keys
+is valid JSON but invalid against serve-handler's closed schema, so `serve`
+refused to start, the container never bound a port, and every request 502'd —
+while lint, type-check, 1694 unit tests, 82 offline E2E and 10 multiplayer E2E
+were all green. Playwright can't catch it either: it runs against Vite's dev
+server, which never reads `serve.json`.
+
+Anything consumed only at container start is invisible without these:
+`public/serve.json`, the Dockerfile `CMD`, `PORT` binding, and the runtime
+stage's file layout. `smoke-web.sh` also asserts the cache-busting headers
+end-to-end, since a statically-valid config can still fail to apply.
+
+Both run in CI as the `smoke` job. They need Docker but no npm install, so they
+are cheap to run locally before touching deploy config.
 
 ### Writing Tests
 

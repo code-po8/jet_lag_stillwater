@@ -56,6 +56,30 @@ jobs:
           path: playwright-report/
           retention-days: 30
 
+  # Deploy smoke test (issue #47): build and BOOT the production images, then
+  # assert they actually serve traffic.
+  #
+  # Every other job validates source. None of them run the artifact Railway
+  # deploys, so a change that stops the container booting passes all of them —
+  # which is exactly what happened when a `serve.json` with comment keys (valid
+  # JSON, invalid against serve-handler's closed schema) made `serve` refuse to
+  # start. CI was fully green; production 502'd on every request.
+  #
+  # Its own job because it needs only Docker — no npm install, no browsers — so
+  # it runs in parallel with the suites and fails fast.
+  smoke:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Smoke test the web image
+        run: scripts/smoke-web.sh
+
+      - name: Smoke test the api image
+        run: scripts/smoke-api.sh
+
   # Full-stack 2-browser multiplayer E2E: real WS server + Postgres. Separate
   # job so the fast `test` job doesn't carry a database, and this heavier stack
   # only runs where it's needed.
