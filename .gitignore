@@ -40,3 +40,7 @@ __screenshots__/
 /playwright-report/
 /playwright/.cache/
 /test-results/
+
+# Stryker mutation testing (issue #45) — generated report + scratch dir.
+/reports/
+/.stryker-tmp/

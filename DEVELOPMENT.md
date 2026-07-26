@@ -343,6 +343,43 @@ end-to-end, since a statically-valid config can still fail to apply.
 Both run in CI as the `smoke` job. They need Docker but no npm install, so they
 are cheap to run locally before touching deploy config.
 
+### Mutation testing (diagnostic)
+
+```bash
+docker compose run --rm mutation                       # stores + composables + utils
+docker compose run --rm mutation \
+  npx stryker run --mutate 'src/stores/**/*.ts'        # scope while iterating
+```
+
+Report: `reports/mutation/mutation.html` (gitignored).
+
+**This is a diagnostic, not a gate.** It is deliberately NOT in CI: it takes
+~15 minutes against ~2,200 mutants, and its job is to show where tests execute
+code without asserting anything — not to block merges. `break: null` in
+`stryker.config.mjs` means it never exits non-zero on a low score.
+
+Why it earns its keep here: coverage tells you a line _ran_, not that anything
+checked the result. #42 and #44 were both functions that were **100% covered**
+and never actually called by the app; users lost data on every refresh while
+the suite stayed green. A mutant that guts such a function survives, which is
+the signal coverage structurally cannot give.
+
+Read the report as a worklist, not a score to maximise:
+
+- **Survived** — a test ran this code and nothing noticed the change. The
+  interesting case; usually a missing assertion.
+- **NoCoverage** — no test touches it at all.
+- **Killed / Timeout** — a test caught it. Timeout normally means an infinite
+  loop, which counts as caught.
+
+Scoped to `stores/`, `composables/`, and `utils/` — the state and sync layer,
+where a surviving mutant means a game rule can silently break. Components are
+mostly render-and-emit, where mutants are noisier per minute of runtime.
+
+Note `Dockerfile.dev` installs `procps`: Stryker shells out to `ps` to reap its
+test-runner children, and without it the run dies with `spawn ps ENOENT` right
+after the dry run.
+
 ### Writing Tests
 
 **Unit Test Example:**
