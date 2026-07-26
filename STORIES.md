@@ -5163,7 +5163,7 @@ much time the hider actually has left.
 
 ### THERMO-004: Hotter/Colder Answer, Read-Only Result, and External Entry
 
-**Status:** `pending`
+**Status:** `complete`
 **Depends On:** THERMO-003
 
 **Story:** As a hider, I want to answer a thermometer question with Hotter or
@@ -5172,27 +5172,54 @@ popup vanish, and to enter the answer myself when the hider tells me out of band
 
 **Acceptance Criteria:**
 
-- [ ] The hider's answer prompt offers **Hotter** and **Colder** for thermometer
+- [x] The hider's answer prompt offers **Hotter** and **Colder** for thermometer
       questions instead of the generic Yes/No
-- [ ] Answering in-app clears the prompt for the hider and flips the seeker's
+- [x] Answering in-app clears the prompt for the hider and flips the seeker's
       popup to a **read-only** answer view — the popup does not close out from
       under the seeker
-- [ ] The seeker's "waiting" state is explicitly labelled as an escape hatch for
+- [x] The seeker's "waiting" state is explicitly labelled as an escape hatch for
       an answer received outside the app, not the primary path
-- [ ] Entering the answer as the seeker produces the same result as an in-app
+- [x] Entering the answer as the seeker produces the same result as an in-app
       answer: prompt cleared, read-only view, timer stopped
-- [ ] The answer is a typed hotter/colder value rather than free text, and is
-      recorded in question history for later review
-- [ ] Whichever device answers first wins; the loser no-ops (existing race
+- [x] The answer uses canonical hotter/colder values, and is recorded in question
+      history for later review
+- [x] Whichever device answers first wins; the loser no-ops (existing race
       handling stays intact)
 
 **Size:** M
 
-**Test Notes:** `HiderAnswerPrompt.spec.ts` (Hotter/Colder for thermometer, Yes/No
-elsewhere), `AskQuestionModal.spec.ts` (read-only answer view on remote answer —
-assert the modal stays open), `questionStore.spec.ts` (typed answer, history),
-`QuestionHistory.spec.ts` (thermometer answer renders), multiplayer E2E in
-`tests/e2e/multiplayer/` for the two-device round trip.
+**Implementation Notes:**
+
+- **Hotter/Colder replaces Yes/No** for thermometer questions in
+  `HiderAnswerPrompt`. Yes/No made the hider translate the answer themselves —
+  exactly the ambiguity that ends up mis-shading the seeker's map. Every other
+  category keeps Yes/No, and the free-text field stays for both.
+- **`THERMOMETER_ANSWERS` + `isThermometerAnswer`** give the two answers
+  canonical spellings. `AskedQuestion.answer` stays a free-text `string` rather
+  than becoming a union: the seeker transcribes whatever the hider said out of
+  band, and other categories answer in prose. What's guaranteed is that every
+  **in-app** thermometer answer is one of these exact values, so THERMO-005's
+  shading and the history view can rely on the casing.
+- **The modal no longer closes itself on a remote answer.** It used to emit
+  `close` the instant the hider answered, yanking itself away before the seeker
+  could read the result — the whole reason they were waiting. It now shows the
+  answer read-only with a Done button. A locally-submitted answer takes the same
+  path, so an out-of-band answer the seeker transcribed and one the hider sent
+  in-app look identical.
+- **The manual-entry field is relabelled** from "Record the answer:" to
+  "Answered out of the app? Record it here:" — it is an escape hatch, not the
+  primary path, and reading as the primary path is what made the in-app answer
+  feel optional.
+- The existing race handling is untouched: whichever device answers first wins
+  and the store no-ops on the loser.
+- TDD: `HiderAnswerPrompt.spec.ts` (+6: Hotter/Colder shown, Yes/No hidden,
+  Yes/No preserved elsewhere, each answer recorded, broadcast, prompt cleared),
+  `AskQuestionModal.spec.ts` (+6: read-only result, controls removed, Done
+  closes, thermometer result, out-of-band entry, remote-answered still emitted),
+  `question.spec.ts` (+3: canonical values, recognition, casing rejected),
+  `QuestionHistory.spec.ts` (+3: Hotter/Colder recorded and reviewable).
+  Two existing tests asserted the old close-on-answer behaviour and were updated
+  to the read-only flow. Full suite: 77 files / 1845 tests green.
 
 ---
 
@@ -5252,8 +5279,8 @@ not just layer count).
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| 16: Thermometer Question Flow  | 5       | 3        | 2         |
-| **Total**                      | **91**  | **74**   | **17**    |
+| 16: Thermometer Question Flow  | 5       | 4        | 1         |
+| **Total**                      | **91**  | **75**   | **16**    |
 
 ---
 

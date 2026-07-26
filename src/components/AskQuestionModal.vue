@@ -55,6 +55,13 @@ const confirmationMessage = ref('')
 // True once the seeker submits an answer from THIS modal, so the pendingQuestion
 // watcher can distinguish a local answer from a remote one (issue #25).
 const answeredLocally = ref(false)
+/**
+ * The recorded answer, once the question has been answered by either device
+ * (THERMO-004). Its presence switches the modal to a read-only result view —
+ * the answer controls are gone, so there is nothing left to submit, and the
+ * seeker dismisses it when they've read it.
+ */
+const recordedAnswer = ref<string | null>(null)
 
 // Get category info for the question
 const category = computed(() => {
@@ -123,6 +130,7 @@ watch(
     showConfirmation.value = false
     confirmationMessage.value = ''
     answeredLocally.value = false
+    recordedAnswer.value = null
   },
 )
 
@@ -150,9 +158,11 @@ watch(
     )
     if (!answered) return
 
-    confirmationMessage.value = `Hider answered: ${answered.answer}`
+    // THERMO-004: show the answer read-only rather than emitting close. The
+    // modal used to yank itself away the instant the hider answered, so the
+    // seeker often never saw what was said — the whole point of waiting here.
+    recordedAnswer.value = answered.answer
     emit('remoteAnswered', { questionId: prev.questionId, answer: answered.answer })
-    emit('close')
   },
 )
 
@@ -227,6 +237,10 @@ function handleSubmitAnswer() {
     // not also treat the resulting clear as a remote answer.
     answeredLocally.value = true
     confirmationMessage.value = 'Answer recorded! Hider draws cards.'
+    // Show the same read-only result as a remotely-received answer (THERMO-004),
+    // so an out-of-band answer the seeker transcribed and one the hider sent
+    // in-app end up looking identical.
+    recordedAnswer.value = answer
     emit('answered', {
       questionId: displayedQuestion.value.id,
       answer,
@@ -235,9 +249,6 @@ function handleSubmitAnswer() {
       cardsDraw: cardsDraw.value,
       cardsKeep: cardsKeep.value,
     })
-    // Close the modal so the seeker returns to the question menu (issue #25:
-    // previously the modal stayed open and appeared to do nothing on submit).
-    emit('close')
   }
 }
 
@@ -333,9 +344,25 @@ function handleRandomize() {
           {{ confirmationMessage }}
         </div>
 
-        <!-- Answer section (shown after question is asked) -->
-        <div v-if="showAnswerSection" data-testid="answer-section" class="space-y-3">
-          <label class="block text-sm font-medium text-gray-700">Record the answer:</label>
+        <!--
+          Read-only result (THERMO-004): once answered — by the hider in-app or
+          by the seeker transcribing an out-of-band answer — show what was said
+          and stop offering controls that would submit it again.
+        -->
+        <div
+          v-if="recordedAnswer !== null"
+          data-testid="answer-result"
+          class="rounded-md bg-blue-50 p-4 text-center"
+        >
+          <p class="text-xs font-medium uppercase tracking-wide text-blue-700">Hider answered</p>
+          <p class="mt-1 text-2xl font-semibold text-blue-900">{{ recordedAnswer }}</p>
+        </div>
+
+        <!-- Answer section (shown after question is asked, before it's answered) -->
+        <div v-else-if="showAnswerSection" data-testid="answer-section" class="space-y-3">
+          <label class="block text-sm font-medium text-gray-700">
+            Answered out of the app? Record it here:
+          </label>
           <input
             v-model="answerText"
             type="text"
@@ -349,7 +376,18 @@ function handleRandomize() {
       <div
         class="flex flex-col gap-3 border-t border-gray-200 px-6 py-4 sm:flex-row sm:flex-wrap sm:justify-end"
       >
-        <template v-if="!showAnswerSection">
+        <!-- Answered (THERMO-004): nothing left to do but dismiss. -->
+        <template v-if="recordedAnswer !== null">
+          <button
+            type="button"
+            data-testid="answer-result-done"
+            class="min-h-11 rounded-md bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700"
+            @click="emit('close')"
+          >
+            Done
+          </button>
+        </template>
+        <template v-else-if="!showAnswerSection">
           <button
             type="button"
             class="min-h-11 rounded-md border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"

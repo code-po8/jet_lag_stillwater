@@ -161,6 +161,42 @@ describe('QuestionHistory', () => {
     })
   })
 
+  // THERMO-004: the answer is recorded so the seeker can review what the hider
+  // said later in the game — the map shading is derived from it, so being able
+  // to re-check "was that hotter or colder?" matters.
+  describe('thermometer answers (THERMO-004)', () => {
+    function renderWithThermometerAnswer(answer: string) {
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const questionStore = useQuestionStore()
+      questionStore.askedQuestions.push({
+        questionId: 'thermometer-0.5-miles',
+        categoryId: QuestionCategoryId.Thermometer,
+        answer,
+        askedAt: new Date('2026-07-26T12:00:00Z'),
+        answeredAt: new Date('2026-07-26T12:01:00Z'),
+        thermometerVector: {
+          start: { lat: 36.12, lng: -97.07 },
+          end: { lat: 36.1272408, lng: -97.07 },
+        },
+      })
+      render(QuestionHistory, { global: { plugins: [pinia] } })
+      return screen.getByTestId('history-item-thermometer-0.5-miles')
+    }
+
+    it('records a Hotter answer for later review', () => {
+      expect(renderWithThermometerAnswer('Hotter').textContent).toContain('Hotter')
+    })
+
+    it('records a Colder answer for later review', () => {
+      expect(renderWithThermometerAnswer('Colder').textContent).toContain('Colder')
+    })
+
+    it('shows the question it answered', () => {
+      expect(renderWithThermometerAnswer('Hotter').textContent).toMatch(/hotter or colder/i)
+    })
+  })
+
   describe('vetoed questions', () => {
     it('should mark vetoed questions distinctly', async () => {
       const pinia = createPinia()

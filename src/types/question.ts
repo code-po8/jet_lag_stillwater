@@ -95,6 +95,23 @@ export interface Question {
 }
 
 /**
+ * The two possible answers to a thermometer question (THERMO-004).
+ *
+ * `AskedQuestion.answer` stays a free-text string — the seeker can transcribe
+ * whatever the hider said out of band, and other categories answer in prose —
+ * but every in-app thermometer answer uses one of these exact values, so the
+ * map's shading logic and the history view can rely on the spelling.
+ */
+export const THERMOMETER_ANSWERS = ['Hotter', 'Colder'] as const
+
+export type ThermometerAnswer = (typeof THERMOMETER_ANSWERS)[number]
+
+/** Whether `answer` is one of the canonical thermometer answers. */
+export function isThermometerAnswer(answer: string): answer is ThermometerAnswer {
+  return (THERMOMETER_ANSWERS as readonly string[]).includes(answer)
+}
+
+/**
  * Record of a question that has been asked during gameplay
  */
 export interface AskedQuestion {
