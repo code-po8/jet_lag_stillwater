@@ -14,6 +14,7 @@ import {
   type AskedQuestion,
   type Question,
   getCategoryById,
+  getResponseTime,
 } from '@/types/question'
 import { GameSize, QuestionCategoryId } from '@/types/question'
 import { createPersistenceService } from '@/services/persistence'
@@ -61,7 +62,26 @@ function parseDates(question: AskedQuestion): AskedQuestion {
     ...question,
     askedAt: new Date(question.askedAt),
     answeredAt: question.answeredAt ? new Date(question.answeredAt) : undefined,
+    // THERMO-003: an absolute deadline is only useful if it survives a refresh
+    // as a Date — otherwise the timer reads a string and restarts from full.
+    responseDeadline: question.responseDeadline ? new Date(question.responseDeadline) : undefined,
   }
+}
+
+/**
+ * The instant a question's answer window closes (THERMO-003).
+ *
+ * `gameSize` matters because some categories scale their response time with the
+ * play area — a photo question is 10 minutes in a small game and 20 in a large
+ * one. Getting it wrong is visible: the timer would count a 20-minute question
+ * down to a 10-minute deadline. The store has no game-size state of its own, so
+ * the asking view passes it in; it defaults to Small (the app's own default) for
+ * callers that don't know.
+ */
+function deadlineFor(categoryId: QuestionCategoryId, gameSize: GameSize = GameSize.Small): Date {
+  const category = getCategoryById(categoryId)
+  if (!category) return new Date(Date.now())
+  return new Date(Date.now() + getResponseTime(category, gameSize) * 60_000)
 }
 
 export const useQuestionStore = defineStore('questions', () => {
@@ -188,8 +208,32 @@ export const useQuestionStore = defineStore('questions', () => {
    * `askedFrom` (MAP-009) is the asking seeker's ask-time GPS position, recorded
    * on the pending question so the hider's map can pin where the answer was
    * measured from. Optional — offline/single-device asks simply omit it.
+   *
+   * `thermometerVector` (THERMO-002) is the seeker's start/end travel pins for a
+   * thermometer question. Passing it here — rather than stamping it afterwards
+   * with `setThermometerVector` — means the question is never briefly visible to
+   * the hider without the points they need in order to answer it. Both are
+   * applied atomically: a rejected ask stamps neither.
+   *
+   * `responseDeadline` (THERMO-003) is the absolute instant the hider's answer
+   * window closes. The ASKING device computes it and relays it, so both devices
+   * count down to the same moment; omitting it derives one from the category's
+   * response time, which is what an offline/single-device ask wants.
+   *
+   * `gameSize` only matters when deriving that deadline — some categories scale
+   * their response window with the play area. It is ignored when an explicit
+   * `responseDeadline` is supplied.
    */
-  function askQuestion(questionId: string, askedFrom?: { lat: number; lng: number }): ActionResult {
+  function askQuestion(
+    questionId: string,
+    askedFrom?: { lat: number; lng: number },
+    thermometerVector?: {
+      start: { lat: number; lng: number }
+      end: { lat: number; lng: number }
+    },
+    responseDeadline?: Date,
+    gameSize?: GameSize,
+  ): ActionResult {
     // Check if a question is already pending
     if (pendingQuestion.value !== null) {
       return { success: false, error: 'A question is already pending' }
@@ -220,7 +264,9 @@ export const useQuestionStore = defineStore('questions', () => {
       answer: '',
       askedAt: new Date(),
       vetoed: false,
+      responseDeadline: responseDeadline ?? deadlineFor(question.categoryId, gameSize),
       ...(askedFrom ? { askedFrom } : {}),
+      ...(thermometerVector ? { thermometerVector } : {}),
     }
 
     return {

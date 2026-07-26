@@ -28,6 +28,7 @@
 import { useCardStore } from './cardStore'
 import { useGameStore } from './gameStore'
 import { useQuestionStore } from './questionStore'
+import { useVectorShades } from '@/composables/useVectorShades'
 
 /**
  * Rehydrate one store, isolating failures.
@@ -54,4 +55,8 @@ export function rehydrateStores(): void {
   safely('cardStore', () => useCardStore().rehydrate())
   safely('gameStore', () => useGameStore().rehydrate())
   safely('questionStore', () => useQuestionStore().rehydrate())
+  // Not a Pinia store, but persisted the same way and restored here for the same
+  // reason (THERMO-005): a reload must not silently undo map exclusions the
+  // seeker paid cards to deduce.
+  safely('vectorShades', () => useVectorShades().rehydrate())
 }

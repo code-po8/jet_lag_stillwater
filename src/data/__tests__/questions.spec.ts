@@ -18,13 +18,13 @@ import { QuestionCategoryId, GameSize } from '../../types/question'
 describe('Question Seed Data', () => {
   describe('ALL_QUESTIONS', () => {
     it('should have unique IDs for all questions', () => {
-      const ids = ALL_QUESTIONS.map(q => q.id)
+      const ids = ALL_QUESTIONS.map((q) => q.id)
       const uniqueIds = new Set(ids)
       expect(uniqueIds.size).toBe(ids.length)
     })
 
     it('should have non-empty text for all questions', () => {
-      ALL_QUESTIONS.forEach(q => {
+      ALL_QUESTIONS.forEach((q) => {
         expect(q.text).toBeTruthy()
         expect(q.text.length).toBeGreaterThan(0)
       })
@@ -32,13 +32,13 @@ describe('Question Seed Data', () => {
 
     it('should have valid categoryId for all questions', () => {
       const validCategories = Object.values(QuestionCategoryId)
-      ALL_QUESTIONS.forEach(q => {
+      ALL_QUESTIONS.forEach((q) => {
         expect(validCategories).toContain(q.categoryId)
       })
     })
 
     it('should have non-empty availableIn for all questions', () => {
-      ALL_QUESTIONS.forEach(q => {
+      ALL_QUESTIONS.forEach((q) => {
         expect(q.availableIn).toBeDefined()
         expect(Array.isArray(q.availableIn)).toBe(true)
         expect(q.availableIn.length).toBeGreaterThan(0)
@@ -47,8 +47,8 @@ describe('Question Seed Data', () => {
 
     it('should have valid game sizes in availableIn', () => {
       const validSizes = Object.values(GameSize)
-      ALL_QUESTIONS.forEach(q => {
-        q.availableIn.forEach(size => {
+      ALL_QUESTIONS.forEach((q) => {
+        q.availableIn.forEach((size) => {
           expect(validSizes).toContain(size)
         })
       })
@@ -61,18 +61,18 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Matching categoryId', () => {
-      MATCHING_QUESTIONS.forEach(q => {
+      MATCHING_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Matching)
       })
     })
 
     it('should include Stillwater custom questions', () => {
-      const customQuestions = MATCHING_QUESTIONS.filter(q => q.isStillwaterCustom)
+      const customQuestions = MATCHING_QUESTIONS.filter((q) => q.isStillwaterCustom)
       expect(customQuestions.length).toBe(3) // quadrant, restaurant, school
     })
 
     it('should have subcategories defined', () => {
-      const subcategories = new Set(MATCHING_QUESTIONS.map(q => q.subcategory))
+      const subcategories = new Set(MATCHING_QUESTIONS.map((q) => q.subcategory))
       expect(subcategories).toContain('transit')
       expect(subcategories).toContain('administrative')
       expect(subcategories).toContain('natural')
@@ -87,13 +87,13 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Measuring categoryId', () => {
-      MEASURING_QUESTIONS.forEach(q => {
+      MEASURING_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Measuring)
       })
     })
 
     it('should have subcategories defined', () => {
-      const subcategories = new Set(MEASURING_QUESTIONS.map(q => q.subcategory))
+      const subcategories = new Set(MEASURING_QUESTIONS.map((q) => q.subcategory))
       expect(subcategories).toContain('transit')
       expect(subcategories).toContain('borders')
       expect(subcategories).toContain('natural')
@@ -108,17 +108,17 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Radar categoryId', () => {
-      RADAR_QUESTIONS.forEach(q => {
+      RADAR_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Radar)
       })
     })
 
     it('should include various distance options', () => {
-      const texts = RADAR_QUESTIONS.map(q => q.text)
-      expect(texts.some(t => t.includes('0.2 miles'))).toBe(true)
-      expect(texts.some(t => t.includes('1 mile'))).toBe(true)
-      expect(texts.some(t => t.includes('100 miles'))).toBe(true)
-      expect(texts.some(t => t.includes('custom'))).toBe(true)
+      const texts = RADAR_QUESTIONS.map((q) => q.text)
+      expect(texts.some((t) => t.includes('0.2 miles'))).toBe(true)
+      expect(texts.some((t) => t.includes('1 mile'))).toBe(true)
+      expect(texts.some((t) => t.includes('100 miles'))).toBe(true)
+      expect(texts.some((t) => t.includes('custom'))).toBe(true)
     })
   })
 
@@ -128,25 +128,50 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Thermometer categoryId', () => {
-      THERMOMETER_QUESTIONS.forEach(q => {
+      THERMOMETER_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Thermometer)
       })
     })
 
+    // THERMO-001: the ask popup has to explain the hotter/colder mechanic before
+    // the seeker commits, and the map panel has to know the target distance as a
+    // NUMBER (it was previously re-derived from the prose by two separate regexes).
+    it('should give every thermometer question instructions explaining the vector', () => {
+      THERMOMETER_QUESTIONS.forEach((q) => {
+        expect(q.instructions, `${q.id} is missing instructions`).toBeTruthy()
+        expect(q.instructions!.toLowerCase()).toContain('start')
+        expect(q.instructions!.toLowerCase()).toContain('end')
+      })
+    })
+
+    it('should carry a numeric travel distance in meters matching its prose text', () => {
+      const expected: Record<string, number> = {
+        'thermometer-0.2-miles': 0.2 * 1609.34,
+        'thermometer-0.5-miles': 0.5 * 1609.34,
+        'thermometer-3-miles': 3 * 1609.34,
+        'thermometer-10-miles': 10 * 1609.34,
+        'thermometer-50-miles': 50 * 1609.34,
+      }
+      THERMOMETER_QUESTIONS.forEach((q) => {
+        expect(q.travelDistanceMeters, `${q.id} is missing travelDistanceMeters`).toBeCloseTo(
+          expected[q.id]!,
+          2,
+        )
+      })
+    })
+
     it('should have one Stillwater custom question (0.2 miles)', () => {
-      const customQuestions = THERMOMETER_QUESTIONS.filter(q => q.isStillwaterCustom)
+      const customQuestions = THERMOMETER_QUESTIONS.filter((q) => q.isStillwaterCustom)
       expect(customQuestions.length).toBe(1)
       expect(customQuestions[0]!.text).toContain('0.2 miles')
     })
 
     it('should have game size restrictions', () => {
-      const smallOnly = THERMOMETER_QUESTIONS.filter(q =>
-        q.availableIn.includes(GameSize.Small)
-      )
+      const smallOnly = THERMOMETER_QUESTIONS.filter((q) => q.availableIn.includes(GameSize.Small))
       expect(smallOnly.length).toBe(3) // 0.2, 0.5, 3 miles
 
-      const largeOnly = THERMOMETER_QUESTIONS.filter(q =>
-        q.availableIn.length === 1 && q.availableIn[0] === GameSize.Large
+      const largeOnly = THERMOMETER_QUESTIONS.filter(
+        (q) => q.availableIn.length === 1 && q.availableIn[0] === GameSize.Large,
       )
       expect(largeOnly.length).toBe(1) // 50 miles
     })
@@ -158,27 +183,25 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Photo categoryId', () => {
-      PHOTO_QUESTIONS.forEach(q => {
+      PHOTO_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Photo)
       })
     })
 
     it('should have instructions for all photo questions', () => {
-      PHOTO_QUESTIONS.forEach(q => {
+      PHOTO_QUESTIONS.forEach((q) => {
         expect(q.instructions).toBeTruthy()
       })
     })
 
     it('should have 6 questions available for Small game size', () => {
-      const smallQuestions = PHOTO_QUESTIONS.filter(q =>
-        q.availableIn.includes(GameSize.Small)
-      )
+      const smallQuestions = PHOTO_QUESTIONS.filter((q) => q.availableIn.includes(GameSize.Small))
       expect(smallQuestions.length).toBe(6)
     })
 
     it('should have 4 questions only available for Large game size', () => {
-      const largeOnly = PHOTO_QUESTIONS.filter(q =>
-        q.availableIn.length === 1 && q.availableIn[0] === GameSize.Large
+      const largeOnly = PHOTO_QUESTIONS.filter(
+        (q) => q.availableIn.length === 1 && q.availableIn[0] === GameSize.Large,
       )
       expect(largeOnly.length).toBe(4)
     })
@@ -190,27 +213,27 @@ describe('Question Seed Data', () => {
     })
 
     it('should all have Tentacle categoryId', () => {
-      TENTACLE_QUESTIONS.forEach(q => {
+      TENTACLE_QUESTIONS.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Tentacle)
       })
     })
 
     it('should have NO questions available for Small game size', () => {
-      const smallQuestions = TENTACLE_QUESTIONS.filter(q =>
-        q.availableIn.includes(GameSize.Small)
+      const smallQuestions = TENTACLE_QUESTIONS.filter((q) =>
+        q.availableIn.includes(GameSize.Small),
       )
       expect(smallQuestions.length).toBe(0)
     })
 
     it('should have 4 questions for Medium game size', () => {
-      const mediumQuestions = TENTACLE_QUESTIONS.filter(q =>
-        q.availableIn.includes(GameSize.Medium)
+      const mediumQuestions = TENTACLE_QUESTIONS.filter((q) =>
+        q.availableIn.includes(GameSize.Medium),
       )
       expect(mediumQuestions.length).toBe(4)
     })
 
     it('should have instructions for all tentacle questions', () => {
-      TENTACLE_QUESTIONS.forEach(q => {
+      TENTACLE_QUESTIONS.forEach((q) => {
         expect(q.instructions).toBeTruthy()
       })
     })
@@ -233,7 +256,9 @@ describe('Question Helper Functions', () => {
 
     it('should not include Tentacle questions for Small game', () => {
       const questions = getQuestionsForGameSize(GameSize.Small)
-      const tentacleQuestions = questions.filter(q => q.categoryId === QuestionCategoryId.Tentacle)
+      const tentacleQuestions = questions.filter(
+        (q) => q.categoryId === QuestionCategoryId.Tentacle,
+      )
       expect(tentacleQuestions.length).toBe(0)
     })
   })
@@ -242,7 +267,7 @@ describe('Question Helper Functions', () => {
     it('should return only questions from specified category', () => {
       const matching = getQuestionsByCategory(QuestionCategoryId.Matching)
       expect(matching.length).toBe(22)
-      matching.forEach(q => {
+      matching.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Matching)
       })
     })
@@ -257,10 +282,10 @@ describe('Question Helper Functions', () => {
     it('should filter by both category and game size', () => {
       const smallPhotos = getQuestionsByCategoryAndGameSize(
         QuestionCategoryId.Photo,
-        GameSize.Small
+        GameSize.Small,
       )
       expect(smallPhotos.length).toBe(6)
-      smallPhotos.forEach(q => {
+      smallPhotos.forEach((q) => {
         expect(q.categoryId).toBe(QuestionCategoryId.Photo)
         expect(q.availableIn).toContain(GameSize.Small)
       })
@@ -269,7 +294,7 @@ describe('Question Helper Functions', () => {
     it('should return 0 for Tentacle in Small game', () => {
       const smallTentacles = getQuestionsByCategoryAndGameSize(
         QuestionCategoryId.Tentacle,
-        GameSize.Small
+        GameSize.Small,
       )
       expect(smallTentacles.length).toBe(0)
     })
@@ -279,7 +304,7 @@ describe('Question Helper Functions', () => {
     it('should return only Stillwater custom questions', () => {
       const custom = getStillwaterCustomQuestions()
       expect(custom.length).toBe(4) // quadrant, restaurant, school, thermometer 0.2mi
-      custom.forEach(q => {
+      custom.forEach((q) => {
         expect(q.isStillwaterCustom).toBe(true)
       })
     })

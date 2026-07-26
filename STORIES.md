@@ -4880,6 +4880,461 @@ Shared base map of Stillwater with live positions, hider zone, seeker ruled-out 
 
 ---
 
+## Epic 16: Thermometer Question Flow
+
+The thermometer (hotter/colder) question is assembled from pieces that were built
+independently — the ask modal (Epic 1), the send-vector tool (issue #29), the
+hider's map rendering (MAP-011), the response timer (Epic 2), and the manual
+"Rule out" shader (MAP-011). Each piece works in isolation, but the **order** they
+happen in does not match how the question is actually played, and two of them
+contradict each other outright.
+
+**The intended flow (source of truth for this epic):**
+
+1. Seeker taps a thermometer icon (e.g. 0.2 miles).
+2. A popup explains the question type and offers Ask / Cancel. Asking requires a
+   start and end point on the map roughly the stated distance apart; the popup
+   says so and takes the seeker to the map with the placement tool already active.
+3. Seeker places the start and end points, dragging or resetting until correct.
+4. Seeker finalizes the points and submits them **as part of** the question.
+5. The hider is alerted. The seeker sees a "waiting for the hider" popup with an
+   escape hatch to enter an answer received outside the app. A response timer
+   starts, visible to **both** roles on the Timers tab.
+6. The hider opens the Map tab and sees a start→end arrow with a short
+   perpendicular line at the start point, so hotter/colder is readable at a glance.
+7. The hider answers hotter or colder in-app (the prompt clears for them; the
+   seeker's popup flips to a read-only answer; the timer stops), **or** answers
+   out of band and the seeker enters it — same result either way.
+8. The answer is recorded in history for later review, and any map shading the
+   seeker derives from it stays for the rest of the game.
+9. Successive exclusions **union** visually rather than overriding each other.
+
+**What is already true today** (do not rebuild these): step 1 works; step 3's
+place/drag/clear works; step 6 renders correctly (`BaseMap.drawThermometerVectors`
+— arrow, dashed travel line, S/E pins, perpendicular divider); `question.vector`
+is a validated, replayed WS event; history recording works; and vector shades
+already accumulate as independent layers rather than replacing one another.
+
+**The three structural defects this epic fixes:**
+
+- **The vector is placed _after_ the question is sent, not as part of it.** The
+  hider is alerted to a thermometer question with no points on it, and only later
+  (maybe) receives the vector. Steps 2–4 are inverted.
+- **The prompt and the panel disagree about lifecycle.** `GamePlayView`'s
+  `thermometerAwaitingLine` keeps nagging the seeker about an _answered_
+  thermometer that never got a vector, and `questionStore.setThermometerVector`
+  explicitly supports that case — but `MapPanel`'s `pendingThermometer` refuses to
+  render the panel unless the question is still pending. The "Open map" button
+  leads to a map with no tool on it.
+- **The timer is decorative.** It is per-device wall-clock started from each
+  store's own view of `pendingQuestion`, so the two clocks drift with latency,
+  a refresh restarts it at 5:00, and it is invisible on the Map tab (exactly
+  where this flow puts the seeker) and in the modal.
+
+**Scope decisions made with the product owner:**
+
+- Shading stays **manual** — the answer does not auto-shade. The seeker keeps
+  deliberate control over which half-plane to rule out. But the Rule out tool is
+  **prefilled** with the submitted start/end points so the seeker only picks a
+  side, and shades are **persisted** so they survive a refresh.
+- The distance check **warns but allows**. GPS slop and judgment calls are real;
+  the app should not trap a seeker behind a disabled button.
+- The thermometer timer gets its own entry on the **Timers tab** for both roles,
+  synced and refresh-safe.
+
+---
+
+### THERMO-001: Thermometer Ask Popup Explains the Flow and Routes to the Map
+
+**Status:** `complete`
+**Depends On:** None
+
+**Story:** As a seeker, when I tap a thermometer question, I want the popup to
+explain what the question requires and take me straight to the map with the
+placement tool active, so I know a travel vector is part of the question and I
+don't have to hunt for the tool.
+
+**Acceptance Criteria:**
+
+- [x] Each thermometer question in `src/data/questions.ts` carries an `instructions`
+      string explaining the hotter/colder mechanic and that a start + end point
+      roughly the stated distance apart must be placed
+- [x] Each thermometer question carries a **numeric** distance field (metres),
+      replacing the two independent prose-regex re-derivations in `MapPanel.vue`
+      and `QuestionMenu.vue`
+- [x] `AskQuestionModal` renders the `instructions` for a thermometer question
+      **before** the seeker commits (not only as post-ask confirmation text)
+- [x] The pre-ask footer keeps Cancel, and the confirm button makes the next step
+      explicit rather than reading as a bare "Ask"
+- [x] Confirming a thermometer question navigates to the Map tab **and** activates
+      the placement tool — no separate "Place pins" tap
+- [x] Non-thermometer questions are unaffected (no navigation, no instructions panel)
+
+**Size:** M
+
+**Implementation Notes:**
+
+- **`Question.travelDistanceMeters`** (new optional field) is the numeric twin of
+  the distance stated in the question prose. Both are derived from the same
+  `miles` argument in `questions.ts`, so they cannot drift. This retires the two
+  independent prose regexes that used to re-derive the distance in `MapPanel`
+  (map vector label) and `QuestionMenu` (tile badge) — the radar questions still
+  use the prose regex, since they have no numeric field yet.
+- **`distanceUnits.ts` gains `fromMeters` and `formatMiles`** — the inverse of
+  `toMeters`, plus a short `0.2 mi` / `3 mi` label used by all three display
+  sites so they agree. `formatMiles` rounds to two decimals and drops trailing
+  zeros (322 m → `0.2 mi`, not `0.20008068 mi`).
+- **Thermometer instructions are generated**, not repeated five times — every
+  thermometer question plays identically apart from the distance.
+- **`placeVector` event chain:** `AskQuestionModal` → `SeekerView` →
+  `GamePlayView`, which sets `autoPlaceVector` and switches to the Map tab.
+  `MapPanel` takes it as a prop and arms the thermo tool via an `immediate: true`
+  watcher — `immediate` is load-bearing, because the Map tab is `v-if`-mounted,
+  so by the time `MapPanel` exists the request has already been made and a
+  change-only watcher would never fire. `MapPanel` acknowledges via
+  `vector-placement-armed` so the request isn't replayed the next time the seeker
+  opens the map (which would clear pins they had already positioned).
+- The **thermo prompt button** (BUG-005) now routes through the same
+  `handlePlaceVector`, so it arms the tool rather than only switching tabs.
+- The post-ask "set your points on the Map tab" confirmation text is retained —
+  it's still correct, and it covers the case where the seeker returns to the
+  modal later.
+- TDD: `questions.spec.ts` (+2: instructions on every entry, metres match prose),
+  `AskQuestionModal.spec.ts` (+7: briefing pre-ask, target distance, hidden for
+  non-thermometer, confirm label, cancel asks nothing, `placeVector` payload,
+  not emitted for non-thermometer), `QuestionMenu.spec.ts` (+1: every thermometer
+  badge from the numeric field and all distinct),
+  `GamePlaySeekerThermoPrompt.spec.ts` (+2: tool armed via the prompt, NOT armed
+  when the map is opened directly), `distanceUnits.spec.ts` (+7: `fromMeters`
+  inverse/known/non-finite, `formatMiles` fractional/whole/rounding/zero).
+  Full suite: 74 files / 1745 tests green; type-check clean; 84 offline E2E pass.
+
+---
+
+### THERMO-002: Place, Adjust, and Submit the Vector as Part of the Question
+
+**Status:** `complete`
+**Depends On:** THERMO-001
+
+**Story:** As a seeker, I want to place and adjust my start and end points and
+then submit them **with** the question, so the hider is never alerted to a
+thermometer question that has no points on it.
+
+**Acceptance Criteria:**
+
+- [x] The seeker places start and end points, drags either to adjust, and can
+      reset them before submitting (existing behaviour — keep it working)
+- [x] The panel shows the **live distance** between the placed points against the
+      question's target distance
+- [x] A distance outside tolerance shows a clear warning but **does not** disable
+      submit (warn-but-allow)
+- [x] Submitting sends the question and its vector together, so the hider's first
+      notification of the question already carries the start/end points
+- [x] The map panel remains available for a thermometer question that has been
+      answered but never got a vector, resolving the contradiction between
+      `thermometerAwaitingLine` and `pendingThermometer` — the "Open map" prompt
+      never leads to an empty map
+- [x] Cancelling before submit leaves no question asked and no vector sent
+- [x] The seeker can submit from **either** the map or the Questions tab, reached
+      by normal tab navigation — points placed on the map survive the tab switch
+
+**Size:** L
+
+**Implementation Notes:**
+
+- **The flow is now select → place → submit.** Confirming a thermometer question
+  in `AskQuestionModal` no longer asks it; it **stages** the question and routes
+  to the map. The question is asked only when the points are submitted, with the
+  vector attached — which is what stops the hider being alerted to a thermometer
+  question they have no way to answer. A **re-ask** is excluded and still goes
+  straight through (the question is already in the asked list).
+- **`questionStore.askQuestion` gained a third `thermometerVector` argument**, so
+  the ask and the vector are applied atomically — a rejected ask stamps neither.
+- **On the wire this is still two existing events**, `question.asked` then
+  `question.vector`, emitted in the same turn by the sync bridge. No new message
+  shape, so the server's replay list and the hider's inbound handling are
+  unchanged. **Order is load-bearing**: a vector naming a question the remote
+  store hasn't created yet is dropped.
+- **New app-singleton `useThermometerDraft`** holds the staged question and its
+  points. This cannot live in `MapPanel`: that component is `v-if`-unmounted on
+  every tab switch, so the points would be lost the moment the seeker navigated
+  back to the Questions tab to submit. Deliberately **not persisted** — a draft
+  is a few seconds of in-flight intent, and a half-placed vector restored after a
+  refresh would confuse more than an empty map. Once submitted the vector lives
+  on the question, which IS persisted.
+- **Two submit surfaces, one draft.** `MapPanel` gets "Ask question"/"Cancel" on
+  the thermo panel; `SeekerView` gets a matching staged-question panel with the
+  same target/placed distances, the same warning, and the same submit. The
+  tolerance logic is shared as pure helpers (`draftSpanMeters`, `isSpanOffTarget`,
+  `THERMO_DISTANCE_TOLERANCE = 0.25`) so the two cannot disagree.
+- **Tolerance is ±25%, warn-only.** The seeker is estimating a walking route on a
+  map and the question only needs the DIRECTION to be meaningful; trapping them
+  behind a disabled button is worse than a slightly-off vector.
+- **The lifecycle contradiction is fixed.** `pendingThermometer` now mirrors
+  `GamePlayView.thermometerAwaitingLine` exactly — pending question first, else
+  the latest answered thermometer still missing a vector — so the "Open map"
+  prompt can no longer lead to a map with no panel on it.
+- **BUG-005's post-ask "set the line on the Map tab" hint** now only applies to a
+  re-ask; the normal path places points before asking, so there is nothing left
+  to nag about.
+- TDD: new `useThermometerDraft.spec.ts` (23: staging, completeness, tab-switch
+  persistence, clear-vs-discard, re-stage semantics, span measurement, and the
+  tolerance helpers at/inside/outside the boundary and against zero/negative
+  targets), new `SeekerThermoDraft.spec.ts` (10: questions-tab panel, disabled
+  until complete, ask-with-vector, draft cleared, cancel, distance + warning),
+  `MapPanel.spec.ts` (+14: target/measured readout, tolerance warning both ways,
+  answered-question panel + send, staged-question lifecycle),
+  `questionStore.spec.ts` (+5: ask-with-vector, atomicity on rejection),
+  `useQuestionCurseSync.spec.ts` (+5: paired emit, order, no-vector case,
+  rejected ask emits nothing, remote round trip),
+  `GamePlaySeekerThermoPrompt.spec.ts` (+2: silent for a staged question and for
+  one asked with its vector). Full suite: 76 files / 1806 tests green.
+
+---
+
+### THERMO-003: Shared, Refresh-Safe Thermometer Response Timer on the Timers Tab
+
+**Status:** `complete`
+**Depends On:** THERMO-002
+
+**Story:** As either player, I want a thermometer response timer on the Timers tab
+that reads the same on both devices and survives a refresh, so we both know how
+much time the hider actually has left.
+
+**Acceptance Criteria:**
+
+- [x] An asked question carries an absolute response **deadline**, set once by the
+      asking device and carried on the existing `question.asked` event (no new
+      protocol)
+- [x] Both the hider and the seeker see the response timer on the **Timers tab**,
+      counting down to that same instant
+- [x] The timer survives a page refresh — it resumes at the correct remaining time
+      rather than restarting at the full duration
+- [x] The timer stops when the question is answered, from either device
+- [x] The timer respects the existing game-pause behaviour
+- [x] Reconnect/log replay restores the deadline rather than re-anchoring it
+
+**Size:** M
+
+**Implementation Notes:**
+
+- **`AskedQuestion.responseDeadline`** (new optional `Date`) is the absolute
+  instant the answer window closes. Set once by the asking device, relayed as an
+  ISO string on the existing `question.asked` payload — **no new event kind**, so
+  the server's replay list is untouched. Optional and backward-compatible:
+  pre-THERMO-003 records omit it and fall back to the old mount-anchored
+  countdown.
+- **`parseDeadline` guards the wire.** Garbage would otherwise become an
+  `Invalid Date` and render as "NaN" in the countdown; a malformed value is
+  dropped and the store derives a local fallback instead.
+- **Game size had to be threaded through the ask.** Some categories scale their
+  answer window with the play area — a photo question is 10 minutes in a small
+  game and 20 in a large one. The store has no game-size state, so deriving the
+  deadline at a fixed default made the timer count a 20-minute question down to a
+  10-minute deadline. `askQuestion` now takes an optional `gameSize`, passed from
+  `SeekerView`, `AskQuestionModal` (new prop) and `MapPanel` (new prop, supplied
+  by `GamePlayView`). **This was caught by an existing test**, not a new one —
+  `should countdown from 20:00 for photo questions in large games`.
+- **The timer is deadline-driven, not mount-driven.** `startTimer` seeds `elapsed`
+  from the deadline so the first paint already shows the true remaining time, and
+  `tick` recomputes from it rather than accumulating. Deliberately **no**
+  sanity-check comparing remaining time against the category window: a resumed
+  question legitimately has less time left than the full window, so such a check
+  would reject exactly the mid-question resume this story exists to support.
+- **Surfaced on the Timers tab for both roles.** It already rendered on the
+  seeker's Questions tab and the hider's Cards tab, but neither reaches a seeker
+  placing thermometer points on the Map tab — and the tab named "Timers" is where
+  players look for a clock. It is an addition there, not a replacement for the
+  hiding-duration timer.
+- TDD: `questionStore.spec.ts` (+5: deadline on ask, explicit deadline honoured,
+  carried to the answered record, per-category window, revived as a Date through
+  a real persist/rehydrate round trip), `useQuestionCurseSync.spec.ts` (+5:
+  broadcast, adopted rather than re-anchored, absent-deadline fallback, malformed
+  value rejected, not re-anchored on log replay),
+  `QuestionResponseTimer.spec.ts` (+6: remaining-not-full, mid-question resume,
+  counts down, both roles agree, floors at zero, stops on answer), new
+  `GamePlayTimersTab.spec.ts` (6: hidden when idle, visible to each role, counts
+  to the deadline, cleared on answer, coexists with the duration timer).
+  Several existing specs asserted exact `question.asked` payload equality and were
+  loosened to `toMatchObject` — except the "omits askedFrom" case, which still
+  asserts absence explicitly. Full suite: 77 files / 1828 tests green.
+
+---
+
+### THERMO-004: Hotter/Colder Answer, Read-Only Result, and External Entry
+
+**Status:** `complete`
+**Depends On:** THERMO-003
+
+**Story:** As a hider, I want to answer a thermometer question with Hotter or
+Colder; and as a seeker, I want to see that answer in place rather than have the
+popup vanish, and to enter the answer myself when the hider tells me out of band.
+
+**Acceptance Criteria:**
+
+- [x] The hider's answer prompt offers **Hotter** and **Colder** for thermometer
+      questions instead of the generic Yes/No
+- [x] Answering in-app clears the prompt for the hider and flips the seeker's
+      popup to a **read-only** answer view — the popup does not close out from
+      under the seeker
+- [x] The seeker's "waiting" state is explicitly labelled as an escape hatch for
+      an answer received outside the app, not the primary path
+- [x] Entering the answer as the seeker produces the same result as an in-app
+      answer: prompt cleared, read-only view, timer stopped
+- [x] The answer uses canonical hotter/colder values, and is recorded in question
+      history for later review
+- [x] Whichever device answers first wins; the loser no-ops (existing race
+      handling stays intact)
+
+**Size:** M
+
+**Implementation Notes:**
+
+- **Hotter/Colder replaces Yes/No** for thermometer questions in
+  `HiderAnswerPrompt`. Yes/No made the hider translate the answer themselves —
+  exactly the ambiguity that ends up mis-shading the seeker's map. Every other
+  category keeps Yes/No, and the free-text field stays for both.
+- **`THERMOMETER_ANSWERS` + `isThermometerAnswer`** give the two answers
+  canonical spellings. `AskedQuestion.answer` stays a free-text `string` rather
+  than becoming a union: the seeker transcribes whatever the hider said out of
+  band, and other categories answer in prose. What's guaranteed is that every
+  **in-app** thermometer answer is one of these exact values, so THERMO-005's
+  shading and the history view can rely on the casing.
+- **The modal no longer closes itself on a remote answer.** It used to emit
+  `close` the instant the hider answered, yanking itself away before the seeker
+  could read the result — the whole reason they were waiting. It now shows the
+  answer read-only with a Done button. A locally-submitted answer takes the same
+  path, so an out-of-band answer the seeker transcribed and one the hider sent
+  in-app look identical.
+- **The manual-entry field is relabelled** from "Record the answer:" to
+  "Answered out of the app? Record it here:" — it is an escape hatch, not the
+  primary path, and reading as the primary path is what made the in-app answer
+  feel optional.
+- The existing race handling is untouched: whichever device answers first wins
+  and the store no-ops on the loser.
+- TDD: `HiderAnswerPrompt.spec.ts` (+6: Hotter/Colder shown, Yes/No hidden,
+  Yes/No preserved elsewhere, each answer recorded, broadcast, prompt cleared),
+  `AskQuestionModal.spec.ts` (+6: read-only result, controls removed, Done
+  closes, thermometer result, out-of-band entry, remote-answered still emitted),
+  `question.spec.ts` (+3: canonical values, recognition, casing rejected),
+  `QuestionHistory.spec.ts` (+3: Hotter/Colder recorded and reviewable).
+  Two existing tests asserted the old close-on-answer behaviour and were updated
+  to the read-only flow. Full suite: 77 files / 1845 tests green.
+
+---
+
+### THERMO-005: Prefilled Rule-Out Shading That Persists and Unions
+
+**Status:** `complete`
+**Depends On:** THERMO-004
+
+**Story:** As a seeker, after a thermometer answer I want the Rule out tool
+already loaded with the points I submitted so I only choose which half to
+exclude, and I want every exclusion I have made to stay on the map for the rest of
+the game.
+
+**Acceptance Criteria:**
+
+- [x] After a thermometer answer, the Rule out tool is **prefilled** with the
+      submitted start/end points — the seeker picks a side and applies, without
+      re-tapping the map
+- [x] The side choice stays explicit and manual (no automatic shading from the
+      answer)
+- [x] Applied vector shades **persist** across a page refresh / PWA reload,
+      following the existing `PersistenceService` pattern used by `questionStore`
+- [x] Multiple exclusions render as a **union** — an area already excluded stays
+      excluded when a new exclusion is applied, and overlapping regions do not
+      read as darker-than-excluded
+- [x] Undo and clear still work against the persisted list
+- [x] Shades remain seeker-local (no wire protocol added; the existing sync seam
+      in `useVectorShades` is left documented and unused)
+
+**Size:** M
+
+**Implementation Notes:**
+
+- **Prefill, not auto-shade.** A `Rule out half` prompt appears after a
+  thermometer answer and loads the SUBMITTED start/end points into the existing
+  Rule out tool. The seeker still picks which half the answer eliminates — only
+  they know that, and guessing it would silently corrupt their map. What is
+  removed is the re-tapping of geometry the app already had.
+- **Shades are persisted** via the same `PersistenceService` the stores use, and
+  restored by `rehydrateStores()` alongside them. Persistence is a **direct call
+  after each mutation, not a `watch`**: a watcher fires next tick, so a reload in
+  the same tick as the change would see the previous state and silently lose the
+  newest exclusion.
+- **`rehydrate` advances the id counter** past every restored id. Without that, a
+  shade added after a reload could collide with a restored one — and since the
+  renderer reconciles layers by id, a collision would drop or overwrite the wrong
+  layer, and undo would remove the wrong shade.
+- **`__resetVectorShades` no longer calls `clearShades()`** — that now persists an
+  empty list, which would be indistinguishable from the seeker deliberately
+  clearing their shades and would make the reload path untestable.
+- **The union is rendered via a dedicated map pane.** Shapes are drawn fully
+  opaque and the pane carries the translucency. Per-shape translucency compounds
+  — two overlapping half-planes at 0.4 rendered at 0.64 — so an area excluded
+  twice looked darker than one excluded once, reading as a third, "more
+  excluded" zone that does not exist. Dimming once makes any number of
+  overlapping exclusions read as the single ruled-out region they are.
+- TDD: `useVectorShades.spec.ts` (+9: radius/line restore, all exclusions not
+  just the last, unique ids after reload, undo and removal against restored
+  state, clear persists as empty, empty storage, corrupt storage),
+  `MapPanel.spec.ts` (+7: prompt shown, names the answer, prefilled tool, applies
+  submitted geometry, side still required, hidden when unanswered, hidden for the
+  hider), `BaseMap.spec.ts` (+2: uniform fill opacity across shapes, pane carries
+  the dimming), `rehydrateOnLoad.spec.ts` (+1: restored on app load).
+  Full suite: 77 files / 1846 tests green; 84 offline E2E; 11 multiplayer E2E.
+
+---
+
+### THERMO-006: Full-Flow Multiplayer E2E
+
+**Status:** `complete`
+**Depends On:** THERMO-001..005
+
+**Story:** As a developer, I need one E2E that walks the whole thermometer flow
+start to finish across two browsers, so the nine steps are verified to compose —
+not just to work individually.
+
+**Acceptance Criteria:**
+
+- [x] A single multiplayer E2E covers all nine steps in order
+- [x] Asserts the pieces only a real Leaflet render can show: the travel arrow,
+      the perpendicular divider, and the accumulated shading
+- [x] Asserts the response timer runs on **both** devices and agrees
+- [x] Asserts the shading survives a page reload
+- [x] Asserts a second exclusion **unions** with the first rather than replacing it
+
+**Size:** M
+
+**Implementation Notes:**
+
+- New `tests/e2e/multiplayer/thermometer-flow.spec.ts`. Deliberately one long
+  test rather than nine: the flow's value is that the steps **compose**, and
+  several assertions (timer still running, shade surviving a refresh, exclusions
+  accumulating) only mean anything against state the earlier steps built up.
+- **Three gaps the existing E2E left**, now covered: the response timer had no
+  E2E assertion at all; the map assertions checked only the two pins, not the
+  arrow or the divider; and the union rendering was unit-tested only — never
+  verified against real Leaflet, where the pane-opacity fix actually has to work.
+- **Added `className` hooks** (`thermo-travel-line`, `thermo-divider`,
+  `vector-shade`) — an SVG path is otherwise anonymous in the rendered DOM, so
+  these assertions were simply not expressible before.
+- **Also covers pin DRAGGING**, which no test exercised: the E2E drags the end
+  pin and asserts the measured distance tracks it.
+
+**Bug found and fixed:** the rule-out prompt stayed on screen for the rest of the
+game once a thermometer was answered, overlapping the tool panels beneath it —
+which made the radius tool's **Apply button unclickable**. A pure-unit suite
+could not have caught this: it is a layout overlap that only exists once both
+panels render at real sizes. The prompt now dismisses once a shade has been
+applied for that answer, **derived from the persisted shades** rather than an
+in-memory flag, so the dismissal survives the reload a PWA update forces. Covered
+by 4 new `MapPanel.spec.ts` tests, including one asserting the prompt is NOT
+dismissed when the seeker opened the tool but applied nothing.
+
+---
+
 ## Backlog Summary
 
 | Epic                           | Stories | Complete | Remaining |
@@ -4900,7 +5355,8 @@ Shared base map of Stillwater with live positions, hider zone, seeker ruled-out 
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| **Total**                      | **86**  | **71**   | **15**    |
+| 16: Thermometer Question Flow  | 6       | 6        | 0         |
+| **Total**                      | **92**  | **77**   | **15**    |
 
 ---
 
@@ -4917,6 +5373,13 @@ INFRA-006 + SYNC-002 ─→ MULTI-003a ─→ MULTI-003b ─→ MULTI-004
 MAP-000 ─→ MAP-001 ─→ MAP-002 ─┬─→ MAP-003 (needs MULTI-003a) ─┐
                                ├─→ MAP-004 ──────────────────────┴─→ MAP-006
                                └─→ MAP-005 (needs MULTI-003a)
+```
+
+Epic 16 ✅ was a strictly sequential chain, independent of the backend track (it
+built on the already-complete QSYNC + MAP-011 foundations):
+
+```
+THERMO-001 ✅ ─→ THERMO-002 ✅ ─→ THERMO-003 ✅ ─→ THERMO-004 ✅ ─→ THERMO-005 ✅ ─→ THERMO-006 ✅
 ```
 
 ```

@@ -132,7 +132,7 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
   // Issue #25: with the seeker's ask modal STILL OPEN (awaiting the answer), the
   // hider answering must dismiss the seeker's modal and surface the answer —
   // previously the open modal silently reverted to the "Ask" prompt.
-  test('seeker keeps ask modal open → hider answers → seeker modal closes and shows the answer', async ({
+  test('seeker keeps ask modal open → hider answers → seeker sees the answer read-only', async ({
     browser,
   }) => {
     const hostCtx = await browser.newContext()
@@ -161,7 +161,7 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await expect(tile).toBeEnabled({ timeout: 15_000 })
     await tile.click()
     await expect(seeker.getByTestId('ask-question-modal')).toBeVisible()
-    await seeker.getByRole('button', { name: 'Ask', exact: true }).click()
+    await seeker.getByTestId('ask-confirm-btn').click()
     // Modal stays open in answer mode (the seeker is waiting for the answer).
     await expect(seeker.getByTestId('answer-section')).toBeVisible()
 
@@ -169,8 +169,12 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await expect(hider.getByTestId('hider-answer-prompt')).toBeVisible({ timeout: 15_000 })
     await hider.getByTestId('hider-answer-no').click()
 
-    // The seeker's still-open modal dismisses itself (issue #25 bug #1)...
-    await expect(seeker.getByTestId('ask-question-modal')).toBeHidden({ timeout: 15_000 })
+    // THERMO-004: the seeker's modal shows the answer READ-ONLY rather than
+    // dismissing itself — it used to vanish before they could read it.
+    await expect(seeker.getByTestId('answer-result')).toContainText(/no/i, { timeout: 15_000 })
+    await expect(seeker.getByTestId('answer-section')).toBeHidden()
+    await seeker.getByTestId('answer-result-done').click()
+    await expect(seeker.getByTestId('ask-question-modal')).toBeHidden()
     // ...and the answer is recorded in the seeker's history.
     await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'History' }).click()
     await expect(seeker.getByTestId(`history-item-${RADAR_QUESTION_ID}`)).toContainText(/no/i, {
@@ -207,21 +211,26 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await seeker.getByTestId('admin-end-hiding-btn').click()
     await seeker.getByTestId('admin-end-hiding-confirm-btn').click()
 
-    // Seeker asks the thermometer question.
+    // THERMO-002: selecting the thermometer question STAGES it and routes to the
+    // map — it is not asked until the travel points are submitted, so the hider
+    // never sees a thermometer question they cannot answer.
     await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'Questions' }).click()
     const tile = seeker.getByTestId(`question-tile-${THERMOMETER_QUESTION_ID}`)
     await expect(tile).toBeEnabled({ timeout: 15_000 })
     await tile.click()
     await expect(seeker.getByTestId('ask-question-modal')).toBeVisible()
-    await seeker.getByRole('button', { name: 'Ask', exact: true }).click()
+    // The briefing explains the start/end requirement before committing.
+    await expect(seeker.getByTestId('thermo-briefing')).toBeVisible()
+    await seeker.getByTestId('ask-confirm-btn').click()
 
-    // On the map, the seeker's thermometer send-vector panel appears (the
-    // question is pending). Place two pins by tapping the map, then send.
-    await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'Map' }).click()
+    // Routed to the map with the placement tool already armed, and the panel
+    // open for the STAGED (not yet asked) question.
+    await expect(seeker.getByTestId('map-tab')).toBeVisible()
     const map = seeker.getByTestId('base-map-canvas')
     await expect(map).toBeVisible()
     await expect(seeker.getByTestId('thermo-panel')).toBeVisible({ timeout: 15_000 })
-    await seeker.getByTestId('thermo-place-btn').click()
+    // The hider has not been told anything yet.
+    await expect(hider.getByTestId('hider-answer-prompt')).toBeHidden()
     const box = (await map.boundingBox())!
     // A wrong first attempt: place two pins, then Clear to redo (issue #29 —
     // recover from a misplaced tap without sending).
@@ -231,11 +240,16 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await seeker.getByTestId('thermo-clear-btn').click()
     await expect(seeker.getByTestId('thermo-send-btn')).toBeDisabled()
 
-    // Re-place the two pins correctly = start pin then end pin, then send.
+    // Re-place the two pins correctly = start pin then end pin, then submit.
+    // Submitting asks the question AND attaches the vector in one go.
     await seeker.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5)
     await seeker.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.5)
     await expect(seeker.getByTestId('thermo-send-btn')).toBeEnabled()
     await seeker.getByTestId('thermo-send-btn').click()
+
+    // The hider is alerted only now — and the question already carries its
+    // points, so it is answerable on arrival.
+    await expect(hider.getByTestId('hider-answer-prompt')).toBeVisible({ timeout: 15_000 })
 
     // The HIDER's map shows the thermometer vector (start/end pins rendered as
     // .thermo-pin markers) relayed over the live WS.
@@ -244,6 +258,22 @@ test.describe('multiplayer question sync + map pin (2 browsers)', () => {
     await expect(hider.locator('.thermo-pin').first()).toBeVisible({ timeout: 15_000 })
     // Both endpoints are present.
     await expect(hider.locator('.thermo-pin')).toHaveCount(2, { timeout: 15_000 })
+
+    // THERMO-004: the hider answers hotter/colder — never yes/no — and the
+    // seeker records it for the rest of the game.
+    // Having read the vector off the map, the hider answers from the Cards tab
+    // (the badge points them there — the Map tab's full-height layout leaves no
+    // room for the always-mounted prompt).
+    await hider.getByTestId('bottom-nav').getByRole('button', { name: 'Cards' }).click()
+    await expect(hider.getByTestId('hider-answer-hotter')).toBeVisible()
+    await expect(hider.getByTestId('hider-answer-yes')).toBeHidden()
+    await hider.getByTestId('hider-answer-colder').click()
+
+    await seeker.getByTestId('bottom-nav').getByRole('button', { name: 'History' }).click()
+    await expect(seeker.getByTestId(`history-item-${THERMOMETER_QUESTION_ID}`)).toContainText(
+      /colder/i,
+      { timeout: 15_000 },
+    )
 
     await hostCtx.close()
     await joinCtx.close()

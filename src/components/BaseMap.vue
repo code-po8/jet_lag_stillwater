@@ -682,10 +682,18 @@ function drawThermometerVectors() {
         weight: 3,
         opacity: 0.9,
         dashArray: '6 6',
+        className: 'thermo-travel-line',
       })
       // Solid, lighter line so the boundary reads distinctly from the travel line.
+      // `className` is the only hook an E2E has on an SVG path — without it the
+      // divider is indistinguishable from the travel line in the rendered DOM.
       const divider = dividerPts
-        ? leaflet.polyline(dividerPts, { color: THERMO_DIVIDER, weight: 2, opacity: 0.85 })
+        ? leaflet.polyline(dividerPts, {
+            color: THERMO_DIVIDER,
+            weight: 2,
+            opacity: 0.85,
+            className: 'thermo-divider',
+          })
         : null
       const start = leaflet.marker(startLL, {
         icon: thermoPinIcon(leaflet, 'S', THERMO_START_PIN),
@@ -835,11 +843,24 @@ watch(
 )
 
 // ── Vector shades (MAP-010/011): smooth circle / half-plane regions ──
+//
+// Every shape is drawn FULLY OPAQUE and the containing pane carries the
+// translucency (THERMO-005). Per-shape translucency compounds: two overlapping
+// half-planes at 0.4 render at 0.64, so an area excluded twice looked darker
+// than one excluded once — reading as a third, "more excluded" zone that does
+// not exist. Dimming the pane once makes any number of overlapping exclusions
+// read as a single ruled-out region, which is what a union of exclusions IS.
+const VECTOR_SHADE_PANE = 'vectorShades'
+const VECTOR_SHADE_OPACITY = 0.4
 const VECTOR_SHADE_STYLE = {
   color: '#64748b',
   weight: 1,
   fillColor: '#475569',
-  fillOpacity: 0.4,
+  fillOpacity: 1,
+  pane: VECTOR_SHADE_PANE,
+  // Hook for asserting the accumulated union in a real browser (THERMO-005) —
+  // an SVG path is otherwise anonymous in the rendered DOM.
+  className: 'vector-shade',
 }
 // A generous span (deg) for the "outside" mask and (later) half-planes — large
 // enough to cover the whole playable area at Stillwater's scale.
@@ -882,6 +903,10 @@ function drawVectorShades() {
   if (!map) return
   const leaflet = props.leaflet ?? L
   if (!vectorShadeLayer) {
+    // Own pane so the union is dimmed once (see VECTOR_SHADE_STYLE above).
+    // `createPane` is idempotent in Leaflet, but guard anyway for re-entry.
+    const pane = map.getPane(VECTOR_SHADE_PANE) ?? map.createPane(VECTOR_SHADE_PANE)
+    if (pane) pane.style.opacity = String(VECTOR_SHADE_OPACITY)
     vectorShadeLayer = leaflet.layerGroup()
     vectorShadeLayer.addTo(map)
   }

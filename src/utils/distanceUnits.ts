@@ -55,3 +55,23 @@ export function toMeters(value: number, unit: DistanceUnit): number {
   if (!Number.isFinite(value)) return 0
   return value * METERS_PER_UNIT[unit]
 }
+
+/** Value of `meters` expressed in `unit`. Inverse of {@link toMeters}. */
+export function fromMeters(meters: number, unit: DistanceUnit): number {
+  if (!Number.isFinite(meters)) return 0
+  return meters / METERS_PER_UNIT[unit]
+}
+
+/**
+ * Format a distance in meters as a short mile label, e.g. `0.2 mi` / `3 mi`
+ * (THERMO-001). Trailing zeros are dropped so a whole-number distance doesn't
+ * read as "3.00 mi". Used by the ask briefing, the question tile badge, and the
+ * map's thermometer labels so all three agree.
+ */
+export function formatMiles(meters: number): string {
+  const miles = fromMeters(meters, 'miles')
+  // Two decimals covers the smallest question distance (0.2 mi) without turning
+  // a 50-mile question into "50.00 mi".
+  const rounded = Number(miles.toFixed(2))
+  return `${rounded} mi`
+}

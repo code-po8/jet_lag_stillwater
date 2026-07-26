@@ -113,14 +113,21 @@ describe('AskQuestionModal', () => {
       expect(onCancel).toHaveBeenCalled()
     })
 
-    // BUG-005 (issue #37): a thermometer question can't be answered until the
-    // seeker sets the travel line on the Map tab. The generic "waiting for the
-    // hider" text left them with no idea a second step existed.
-    it('tells the seeker to set the line on the map after asking a thermometer', async () => {
+    // BUG-005 (issue #37) told the seeker, AFTER asking, that a travel line was
+    // still needed on the Map tab. THERMO-002 removes the need for that nag: the
+    // points are placed BEFORE the question is asked, so confirming here routes
+    // to the map instead of asking and then explaining. A re-ask still goes
+    // straight through, and still carries the hint.
+    it('tells the seeker to set the line on the map after RE-asking a thermometer', async () => {
       const thermo = ALL_QUESTIONS.find((q) => q.categoryId === 'thermometer')!
-      render(AskQuestionModal, { props: { question: thermo } })
+      const store = useQuestionStore()
+      // A re-ask requires the question to have been asked and answered already.
+      store.askQuestion(thermo.id)
+      store.answerQuestion(thermo.id, 'Hotter')
 
-      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      render(AskQuestionModal, { props: { question: thermo, isReask: true } })
+
+      await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
       await nextTick()
 
       expect(screen.getByTestId('ask-confirmation')).toHaveTextContent(/map tab/i)
@@ -135,6 +142,112 @@ describe('AskQuestionModal', () => {
       const confirmation = screen.getByTestId('ask-confirmation')
       expect(confirmation).toHaveTextContent(/waiting for hider/i)
       expect(confirmation).not.toHaveTextContent(/map tab/i)
+    })
+
+    // THERMO-001: the seeker has to know BEFORE committing that a thermometer
+    // question requires placing a start/end pair on the map — the old modal only
+    // said so afterwards, in the confirmation banner.
+    describe('thermometer pre-ask briefing', () => {
+      let thermo: Question
+
+      beforeEach(() => {
+        thermo = ALL_QUESTIONS.find((q) => q.id === 'thermometer-0.2-miles')!
+      })
+
+      it('explains the start/end requirement before the seeker commits', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        const briefing = screen.getByTestId('thermo-briefing')
+        expect(briefing).toBeInTheDocument()
+        expect(briefing).toHaveTextContent(/start/i)
+        expect(briefing).toHaveTextContent(/end/i)
+      })
+
+      it('states the target travel distance in the briefing', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        expect(screen.getByTestId('thermo-briefing')).toHaveTextContent(/0\.2 mi/i)
+      })
+
+      it('does not show the briefing for non-thermometer questions', () => {
+        render(AskQuestionModal, { props: { question: testQuestion } })
+
+        expect(screen.queryByTestId('thermo-briefing')).not.toBeInTheDocument()
+      })
+
+      it('labels the confirm button so the map step is explicit', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        expect(screen.getByTestId('ask-confirm-btn')).toHaveTextContent(/map/i)
+      })
+
+      it('still offers Cancel, and cancelling asks nothing', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        await fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+
+        expect(store.hasPendingQuestion).toBe(false)
+      })
+
+      it('emits placeVector with the question and target distance on confirm', async () => {
+        const onPlaceVector = vi.fn()
+        render(AskQuestionModal, { props: { question: thermo, onPlaceVector } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onPlaceVector).toHaveBeenCalledTimes(1)
+        expect(onPlaceVector).toHaveBeenCalledWith({
+          questionId: 'thermometer-0.2-miles',
+          travelDistanceMeters: thermo.travelDistanceMeters,
+        })
+      })
+
+      // THERMO-002: the vector is part of the question. Confirming here only
+      // sends the seeker to the map to place points — the question is not asked
+      // until they submit those points, so the hider is never alerted to a
+      // thermometer question with nothing on it.
+      it('does NOT ask the question yet — placing points comes first', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(store.hasPendingQuestion).toBe(false)
+        expect(store.pendingQuestion).toBeNull()
+      })
+
+      it('does not emit asked for a deferred thermometer confirm', async () => {
+        const onAsked = vi.fn()
+        render(AskQuestionModal, { props: { question: thermo, onAsked } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onAsked).not.toHaveBeenCalled()
+      })
+
+      it('asks a NON-thermometer question immediately, as before', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: testQuestion } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(store.pendingQuestion?.questionId).toBe(testQuestion.id)
+      })
+
+      it('does not emit placeVector for a non-thermometer question', async () => {
+        const onPlaceVector = vi.fn()
+        render(AskQuestionModal, { props: { question: testQuestion, onPlaceVector } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onPlaceVector).not.toHaveBeenCalled()
+      })
     })
 
     it('should mark question as pending when Ask button is clicked', async () => {
@@ -276,7 +389,11 @@ describe('AskQuestionModal', () => {
       render(AskQuestionModal, { props: { question: testQuestion } })
       await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
 
-      expect(sent).toEqual([{ kind: 'question.asked', payload: { questionId: testQuestion.id } }])
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({
+        kind: 'question.asked',
+        payload: { questionId: testQuestion.id },
+      })
     })
 
     it('does NOT broadcast when offline (no room)', async () => {
@@ -661,15 +778,23 @@ describe('AskQuestionModal', () => {
     })
 
     /** Bug #3: submitting recorded the answer but never closed the modal. */
-    it('emits close when an answer is submitted so the modal dismisses', async () => {
+    // Submitting used to close the modal outright (issue #25, fixing a submit
+    // that appeared to do nothing). THERMO-004 keeps the modal open just long
+    // enough to show the recorded answer read-only; Done dismisses it.
+    it('shows the recorded answer on submit, then closes on Done', async () => {
       const onClose = vi.fn()
       render(AskQuestionModal, { props: { question: testQuestion, onClose } })
 
       await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
-      const answerInput = screen.getByPlaceholderText(/enter the hider's answer/i)
+      const answerInput = screen.getByPlaceholderText(/enter the hider/i)
       await fireEvent.update(answerInput, 'Yes')
       await fireEvent.click(screen.getByRole('button', { name: /submit answer/i }))
+      await nextTick()
 
+      expect(screen.getByTestId('answer-result')).toHaveTextContent('Yes')
+      expect(onClose).not.toHaveBeenCalled()
+
+      await fireEvent.click(screen.getByTestId('answer-result-done'))
       expect(onClose).toHaveBeenCalled()
     })
 
@@ -690,10 +815,14 @@ describe('AskQuestionModal', () => {
     /**
      * Bug #1: while the seeker's modal is open awaiting the answer, the hider
      * answers (in-app, synced via the store clearing pendingQuestion + pushing to
-     * askedQuestions). The modal must surface that answer and close, instead of
-     * silently reverting to the "Ask" prompt.
+     * askedQuestions). The modal must surface that answer instead of silently
+     * reverting to the "Ask" prompt.
+     *
+     * THERMO-004 changed WHERE it surfaces: the modal used to emit close
+     * immediately, yanking itself away before the seeker could read the answer.
+     * It now shows the answer read-only and lets the seeker dismiss it.
      */
-    it('surfaces a remotely-received answer and emits close', async () => {
+    it('surfaces a remotely-received answer without closing itself', async () => {
       const store = useQuestionStore()
       const onClose = vi.fn()
       render(AskQuestionModal, { props: { question: testQuestion, onClose } })
@@ -706,10 +835,85 @@ describe('AskQuestionModal', () => {
       store.answerQuestion(testQuestion.id, 'No')
       await nextTick()
 
-      // The received answer should be shown to the seeker...
-      expect(screen.getByText(/No/)).toBeInTheDocument()
-      // ...and the modal should ask to close (not silently flip back to Ask mode).
+      // The received answer is shown to the seeker, read-only...
+      expect(screen.getByTestId('answer-result')).toHaveTextContent('No')
+      // ...and the modal stays put rather than vanishing mid-read.
+      expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('still notifies the parent that a remote answer arrived', async () => {
+      const store = useQuestionStore()
+      const onRemoteAnswered = vi.fn()
+      render(AskQuestionModal, { props: { question: testQuestion, onRemoteAnswered } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      store.answerQuestion(testQuestion.id, 'No')
+      await nextTick()
+
+      expect(onRemoteAnswered).toHaveBeenCalledWith({
+        questionId: testQuestion.id,
+        answer: 'No',
+      })
+    })
+  })
+
+  // THERMO-004: once answered — by the hider in-app or by the seeker entering an
+  // out-of-band answer — the seeker sees the result read-only, and the answer
+  // controls are gone so there is nothing left to submit.
+  describe('read-only answer result (THERMO-004)', () => {
+    it('replaces the answer controls with the result', async () => {
+      const store = useQuestionStore()
+      render(AskQuestionModal, { props: { question: testQuestion } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      store.answerQuestion(testQuestion.id, 'Yes')
+      await nextTick()
+
+      expect(screen.getByTestId('answer-result')).toHaveTextContent('Yes')
+      expect(screen.queryByTestId('answer-section')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /submit answer/i })).not.toBeInTheDocument()
+    })
+
+    it('offers a dismiss control that closes the modal', async () => {
+      const store = useQuestionStore()
+      const onClose = vi.fn()
+      render(AskQuestionModal, { props: { question: testQuestion, onClose } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      store.answerQuestion(testQuestion.id, 'Yes')
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('answer-result-done'))
       expect(onClose).toHaveBeenCalled()
+    })
+
+    it('shows a thermometer answer read-only too', async () => {
+      const thermo = ALL_QUESTIONS.find((q) => q.id === 'thermometer-0.5-miles')!
+      const store = useQuestionStore()
+      // Asked with its vector, as the THERMO-002 flow does.
+      store.askQuestion(thermo.id, undefined, {
+        start: { lat: 36.12, lng: -97.07 },
+        end: { lat: 36.13, lng: -97.06 },
+      })
+
+      render(AskQuestionModal, { props: { question: thermo } })
+      await nextTick()
+
+      store.answerQuestion(thermo.id, 'Hotter')
+      await nextTick()
+
+      expect(screen.getByTestId('answer-result')).toHaveTextContent('Hotter')
+    })
+
+    it('shows the result after the seeker enters an out-of-band answer', async () => {
+      render(AskQuestionModal, { props: { question: testQuestion } })
+
+      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      await fireEvent.update(screen.getByPlaceholderText(/enter the hider/i), 'Yes')
+      await fireEvent.click(screen.getByRole('button', { name: /submit answer/i }))
+      await nextTick()
+
+      expect(screen.getByTestId('answer-result')).toHaveTextContent('Yes')
     })
   })
 })

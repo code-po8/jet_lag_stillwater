@@ -15,7 +15,7 @@
 import { computed, ref } from 'vue'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
-import { getCategoryById } from '@/types/question'
+import { getCategoryById, QuestionCategoryId, THERMOMETER_ANSWERS } from '@/types/question'
 
 const questionStore = useQuestionStore()
 const questionSync = useQuestionCurseSync()
@@ -32,6 +32,13 @@ const question = computed(() =>
 const category = computed(() =>
   pending.value ? getCategoryById(pending.value.categoryId) : undefined,
 )
+
+/**
+ * Thermometer questions are answered hotter/colder, never yes/no (THERMO-004).
+ * Offering Yes/No made the hider translate the answer themselves — exactly the
+ * ambiguity that ends up mis-shading the seeker's map.
+ */
+const isThermometer = computed(() => pending.value?.categoryId === QuestionCategoryId.Thermometer)
 
 /** Submit an answer for the pending question via the sync bridge. */
 function answer(text: string) {
@@ -56,8 +63,29 @@ function answer(text: string) {
     </p>
     <p class="answer-prompt-question" data-testid="hider-answer-question">{{ question.text }}</p>
 
-    <!-- Quick yes/no for the common radar/matching answers. -->
-    <div class="answer-prompt-quick">
+    <!--
+      Quick answers. Thermometer questions are hotter/colder (THERMO-004);
+      everything else is the common radar/matching yes/no.
+    -->
+    <div v-if="isThermometer" class="answer-prompt-quick">
+      <button
+        type="button"
+        class="answer-quick-btn answer-quick-yes"
+        data-testid="hider-answer-hotter"
+        @click="answer(THERMOMETER_ANSWERS[0])"
+      >
+        🔥 Hotter
+      </button>
+      <button
+        type="button"
+        class="answer-quick-btn answer-quick-no"
+        data-testid="hider-answer-colder"
+        @click="answer(THERMOMETER_ANSWERS[1])"
+      >
+        🧊 Colder
+      </button>
+    </div>
+    <div v-else class="answer-prompt-quick">
       <button
         type="button"
         class="answer-quick-btn answer-quick-yes"

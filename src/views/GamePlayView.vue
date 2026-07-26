@@ -14,6 +14,7 @@ import BottomNav, { type NavTab } from '@/components/BottomNav.vue'
 import RoundSummary from '@/components/RoundSummary.vue'
 import HidingDurationTimer from '@/components/HidingDurationTimer.vue'
 import HidingPeriodTimer from '@/components/HidingPeriodTimer.vue'
+import QuestionResponseTimer from '@/components/QuestionResponseTimer.vue'
 import QuestionHistory from '@/components/QuestionHistory.vue'
 import MapPanel from '@/components/MapPanel.vue'
 import AdminPanel from '@/components/AdminPanel.vue'
@@ -115,6 +116,19 @@ const thermometerAwaitingLine = computed(() => {
   }
   return null
 })
+
+// THERMO-001: the question id whose placement tool should be armed when the Map
+// tab mounts. Set when the seeker confirms a thermometer question, or when they
+// use the prompt above; cleared by MapPanel once it has armed the tool, so
+// returning to the map later doesn't silently re-enter placement mode and wipe
+// pins the seeker had already positioned.
+const autoPlaceVector = ref<string | null>(null)
+
+/** Send the seeker to the map with the placement tool armed for `questionId`. */
+function handlePlaceVector({ questionId }: { questionId: string }) {
+  autoPlaceVector.value = questionId
+  currentTab.value = 'map'
+}
 
 // End-game breach (BUG-006, issue #38). This lives here, not in MapPanel, which
 // is only mounted on the Map tab: a breach arriving while the player was on any
@@ -391,7 +405,7 @@ function handleEndGame() {
           type="button"
           data-testid="thermo-line-prompt-go"
           class="gameplay-thermo-prompt-btn"
-          @click="currentTab = 'map'"
+          @click="handlePlaceVector({ questionId: thermometerAwaitingLine.questionId })"
         >
           Open map
         </button>
@@ -400,7 +414,11 @@ function handleEndGame() {
       <!-- Main Content Area with tab-based content -->
       <div data-testid="main-content-area" class="gameplay-content content-with-nav">
         <!-- Questions Tab - Shows SeekerView with questions -->
-        <SeekerView v-if="currentTab === 'questions'" :game-size="props.gameSize" />
+        <SeekerView
+          v-if="currentTab === 'questions'"
+          :game-size="props.gameSize"
+          @place-vector="handlePlaceVector"
+        />
 
         <!-- Timers Tab - Shows timer display -->
         <div v-else-if="currentTab === 'timers'" class="gameplay-timers-tab">
@@ -408,6 +426,18 @@ function handleEndGame() {
           <HidingPeriodTimer v-if="isHidingPeriod" :role="currentViewRole" />
           <!-- Show HidingDurationTimer during seeking/end-game -->
           <HidingDurationTimer v-else />
+          <!--
+            Response countdown (THERMO-003). It also renders on the seeker's
+            Questions tab and the hider's Cards tab, but neither reaches a seeker
+            placing thermometer points on the Map tab — and the tab named
+            "Timers" is where both players look for a clock. Shown to BOTH roles
+            so they see the same remaining time.
+          -->
+          <QuestionResponseTimer
+            v-if="questionStore.hasPendingQuestion"
+            :role="currentViewRole"
+            :game-size="props.gameSize"
+          />
         </div>
 
         <!-- Cards Tab - Shows HiderView with cards -->
@@ -418,7 +448,11 @@ function handleEndGame() {
 
         <!-- Map Tab - shared Stillwater map + hiding zone (MAP-001/002/004) -->
         <div v-else-if="currentTab === 'map'" class="gameplay-map-tab" data-testid="map-tab">
-          <MapPanel />
+          <MapPanel
+            :auto-place-vector="autoPlaceVector"
+            :game-size="props.gameSize"
+            @vector-placement-armed="autoPlaceVector = null"
+          />
         </div>
 
         <!-- Admin Tab - host-only controls + player status (ADMIN-001) -->

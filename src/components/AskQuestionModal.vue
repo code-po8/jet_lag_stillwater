@@ -2,15 +2,24 @@
 import { ref, computed, watch } from 'vue'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
-import { getCategoryById, QuestionCategoryId, type Question } from '@/types/question'
+import { getCategoryById, QuestionCategoryId, GameSize, type Question } from '@/types/question'
+import { formatMiles } from '@/utils/distanceUnits'
 
 interface Props {
   question: Question | null
   isReask?: boolean
+  /**
+   * Play area size (THERMO-003). Only used to derive the response deadline —
+   * some categories' answer windows scale with the play area, and a deadline
+   * computed at the wrong size would make the timer count a 20-minute question
+   * down to 10.
+   */
+  gameSize?: GameSize
 }
 
 const props = withDefaults(defineProps<Props>(), {
   isReask: false,
+  gameSize: GameSize.Small,
 })
 
 const emit = defineEmits<{
@@ -22,6 +31,13 @@ const emit = defineEmits<{
   cardDraw: [{ cardsDraw: number; cardsKeep: number }]
   vetoed: [{ questionId: string }]
   randomized: [{ originalQuestionId: string; newQuestionId: string }]
+  /**
+   * A thermometer question was confirmed and now needs its travel vector
+   * (THERMO-001). The parent routes the seeker to the Map tab with the placement
+   * tool already armed for `questionId` — previously the seeker had to find the
+   * Map tab and press "Place pins" themselves, so the vector often never got sent.
+   */
+  placeVector: [{ questionId: string; travelDistanceMeters: number | undefined }]
 }>()
 
 const questionStore = useQuestionStore()
@@ -39,6 +55,13 @@ const confirmationMessage = ref('')
 // True once the seeker submits an answer from THIS modal, so the pendingQuestion
 // watcher can distinguish a local answer from a remote one (issue #25).
 const answeredLocally = ref(false)
+/**
+ * The recorded answer, once the question has been answered by either device
+ * (THERMO-004). Its presence switches the modal to a read-only result view —
+ * the answer controls are gone, so there is nothing left to submit, and the
+ * seeker dismisses it when they've read it.
+ */
+const recordedAnswer = ref<string | null>(null)
 
 // Get category info for the question
 const category = computed(() => {
@@ -81,6 +104,24 @@ const showAnswerSection = computed(() => {
   return isAlreadyPending.value || showConfirmation.value
 })
 
+// ── Thermometer briefing (THERMO-001) ────────────────────────────────────────
+// A thermometer question isn't complete without a start→end travel vector, but
+// the modal used to mention that only AFTER the seeker committed. Surface the
+// requirement (and the target distance) up front, and label the confirm button
+// so the map step reads as part of asking rather than a surprise follow-up.
+
+const isThermometer = computed(
+  () => displayedQuestion.value?.categoryId === QuestionCategoryId.Thermometer,
+)
+
+/** The question's target travel distance as a short label, e.g. "0.2 mi". */
+const thermoDistanceLabel = computed(() => {
+  const meters = displayedQuestion.value?.travelDistanceMeters
+  return meters === undefined ? null : formatMiles(meters)
+})
+
+const confirmLabel = computed(() => (isThermometer.value ? 'Ask & open map' : 'Ask'))
+
 // Reset state when question changes
 watch(
   () => props.question,
@@ -89,6 +130,7 @@ watch(
     showConfirmation.value = false
     confirmationMessage.value = ''
     answeredLocally.value = false
+    recordedAnswer.value = null
   },
 )
 
@@ -116,9 +158,11 @@ watch(
     )
     if (!answered) return
 
-    confirmationMessage.value = `Hider answered: ${answered.answer}`
+    // THERMO-004: show the answer read-only rather than emitting close. The
+    // modal used to yank itself away the instant the hider answered, so the
+    // seeker often never saw what was said — the whole point of waiting here.
+    recordedAnswer.value = answered.answer
     emit('remoteAnswered', { questionId: prev.questionId, answer: answered.answer })
-    emit('close')
   },
 )
 
@@ -129,11 +173,27 @@ function handleCancel() {
 function handleAsk() {
   if (!props.question || !category.value) return
 
+  // THERMO-002: a thermometer question is incomplete without its travel vector,
+  // so confirming here does NOT ask it. Stage it instead and route the seeker to
+  // the map; the question is asked (with the points attached) when they submit
+  // there. This is what stops the hider being alerted to a thermometer question
+  // that has no points on it and therefore cannot be answered.
+  //
+  // A re-ask is excluded: the question is already in the asked list and the
+  // seeker is paying double for a repeat, so it follows the normal ask path.
+  if (props.question.categoryId === QuestionCategoryId.Thermometer && !props.isReask) {
+    emit('placeVector', {
+      questionId: props.question.id,
+      travelDistanceMeters: props.question.travelDistanceMeters,
+    })
+    return
+  }
+
   // Use reaskQuestion for re-asks, askQuestion for normal asks. Routed through
   // the sync bridge so the ask broadcasts to the room (QSYNC-004).
   const result = props.isReask
     ? questionSync.reaskQuestion(props.question.id)
-    : questionSync.askQuestion(props.question.id)
+    : questionSync.askQuestion(props.question.id, undefined, props.gameSize)
 
   if (result.success) {
     showConfirmation.value = true
@@ -152,6 +212,14 @@ function handleAsk() {
       cardsDraw: result.cardsDraw!,
       cardsKeep: result.cardsKeep!,
     })
+    // A thermometer RE-ask still needs its points set (the normal ask path above
+    // stages them before asking, but a re-ask goes straight through).
+    if (props.question.categoryId === QuestionCategoryId.Thermometer) {
+      emit('placeVector', {
+        questionId: props.question.id,
+        travelDistanceMeters: props.question.travelDistanceMeters,
+      })
+    }
   }
 }
 
@@ -169,6 +237,10 @@ function handleSubmitAnswer() {
     // not also treat the resulting clear as a remote answer.
     answeredLocally.value = true
     confirmationMessage.value = 'Answer recorded! Hider draws cards.'
+    // Show the same read-only result as a remotely-received answer (THERMO-004),
+    // so an out-of-band answer the seeker transcribed and one the hider sent
+    // in-app end up looking identical.
+    recordedAnswer.value = answer
     emit('answered', {
       questionId: displayedQuestion.value.id,
       answer,
@@ -177,9 +249,6 @@ function handleSubmitAnswer() {
       cardsDraw: cardsDraw.value,
       cardsKeep: cardsKeep.value,
     })
-    // Close the modal so the seeker returns to the question menu (issue #25:
-    // previously the modal stayed open and appeared to do nothing on submit).
-    emit('close')
   }
 }
 
@@ -244,6 +313,28 @@ function handleRandomize() {
       <div class="px-6 py-4">
         <p class="mb-4 text-gray-800">{{ displayedQuestion.text }}</p>
 
+        <!--
+          Thermometer briefing (THERMO-001): explain the start/end requirement
+          and the target distance BEFORE the seeker commits, so the map step
+          isn't a surprise discovered after the question is already sent.
+        -->
+        <div
+          v-if="isThermometer && !showAnswerSection"
+          data-testid="thermo-briefing"
+          class="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          <p v-if="displayedQuestion.instructions" class="mb-2">
+            {{ displayedQuestion.instructions }}
+          </p>
+          <p v-if="thermoDistanceLabel" class="font-medium">
+            Target travel distance: {{ thermoDistanceLabel }}
+          </p>
+          <p class="mt-2">
+            Next you'll place a <strong>start</strong> and an <strong>end</strong> point on the map,
+            then send them to the hider.
+          </p>
+        </div>
+
         <!-- Confirmation message -->
         <div
           v-if="confirmationMessage"
@@ -253,9 +344,25 @@ function handleRandomize() {
           {{ confirmationMessage }}
         </div>
 
-        <!-- Answer section (shown after question is asked) -->
-        <div v-if="showAnswerSection" data-testid="answer-section" class="space-y-3">
-          <label class="block text-sm font-medium text-gray-700">Record the answer:</label>
+        <!--
+          Read-only result (THERMO-004): once answered — by the hider in-app or
+          by the seeker transcribing an out-of-band answer — show what was said
+          and stop offering controls that would submit it again.
+        -->
+        <div
+          v-if="recordedAnswer !== null"
+          data-testid="answer-result"
+          class="rounded-md bg-blue-50 p-4 text-center"
+        >
+          <p class="text-xs font-medium uppercase tracking-wide text-blue-700">Hider answered</p>
+          <p class="mt-1 text-2xl font-semibold text-blue-900">{{ recordedAnswer }}</p>
+        </div>
+
+        <!-- Answer section (shown after question is asked, before it's answered) -->
+        <div v-else-if="showAnswerSection" data-testid="answer-section" class="space-y-3">
+          <label class="block text-sm font-medium text-gray-700">
+            Answered out of the app? Record it here:
+          </label>
           <input
             v-model="answerText"
             type="text"
@@ -269,7 +376,18 @@ function handleRandomize() {
       <div
         class="flex flex-col gap-3 border-t border-gray-200 px-6 py-4 sm:flex-row sm:flex-wrap sm:justify-end"
       >
-        <template v-if="!showAnswerSection">
+        <!-- Answered (THERMO-004): nothing left to do but dismiss. -->
+        <template v-if="recordedAnswer !== null">
+          <button
+            type="button"
+            data-testid="answer-result-done"
+            class="min-h-11 rounded-md bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700"
+            @click="emit('close')"
+          >
+            Done
+          </button>
+        </template>
+        <template v-else-if="!showAnswerSection">
           <button
             type="button"
             class="min-h-11 rounded-md border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
@@ -279,10 +397,11 @@ function handleRandomize() {
           </button>
           <button
             type="button"
+            data-testid="ask-confirm-btn"
             class="min-h-11 rounded-md bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700"
             @click="handleAsk"
           >
-            Ask
+            {{ confirmLabel }}
           </button>
         </template>
         <template v-else>

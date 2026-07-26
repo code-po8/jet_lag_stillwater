@@ -120,4 +120,89 @@ describe('HiderAnswerPrompt (QSYNC-005)', () => {
     expect(questions.pendingQuestion).toBeNull()
     expect(sent).toHaveLength(0)
   })
+
+  // THERMO-004: a thermometer question is answered "hotter" or "colder", never
+  // yes/no. Offering Yes/No made the hider translate the answer themselves,
+  // which is exactly the sort of ambiguity that ends up mis-shading the map.
+  describe('thermometer answers (THERMO-004)', () => {
+    const THERMO_Q = 'thermometer-0.5-miles'
+
+    it('offers Hotter and Colder instead of Yes/No', async () => {
+      const questions = useQuestionStore()
+      questions.askQuestion(THERMO_Q)
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+
+      expect(screen.getByTestId('hider-answer-hotter')).toBeInTheDocument()
+      expect(screen.getByTestId('hider-answer-colder')).toBeInTheDocument()
+      expect(screen.queryByTestId('hider-answer-yes')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('hider-answer-no')).not.toBeInTheDocument()
+    })
+
+    it('keeps Yes/No for non-thermometer questions', async () => {
+      const questions = useQuestionStore()
+      questions.askQuestion(RADAR_Q)
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+
+      expect(screen.getByTestId('hider-answer-yes')).toBeInTheDocument()
+      expect(screen.queryByTestId('hider-answer-hotter')).not.toBeInTheDocument()
+    })
+
+    it('records Hotter as the answer', async () => {
+      const questions = useQuestionStore()
+      questions.askQuestion(THERMO_Q)
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+      await fireEvent.click(screen.getByTestId('hider-answer-hotter'))
+
+      expect(questions.pendingQuestion).toBeNull()
+      const answered = questions.askedQuestions.find((q) => q.questionId === THERMO_Q)
+      expect(answered?.answer).toBe('Hotter')
+    })
+
+    it('records Colder as the answer', async () => {
+      const questions = useQuestionStore()
+      questions.askQuestion(THERMO_Q)
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+      await fireEvent.click(screen.getByTestId('hider-answer-colder'))
+
+      const answered = questions.askedQuestions.find((q) => q.questionId === THERMO_Q)
+      expect(answered?.answer).toBe('Colder')
+    })
+
+    it('broadcasts the thermometer answer to the seeker', async () => {
+      enterRoom()
+      const questions = useQuestionStore()
+      questions.askQuestion(THERMO_Q)
+      const sync = useSync()
+      const sent: Array<{ kind: string; payload: unknown }> = []
+      sync.sendGameEvent = (kind, payload) => sent.push({ kind, payload })
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+      await fireEvent.click(screen.getByTestId('hider-answer-colder'))
+
+      expect(sent).toEqual([
+        { kind: 'question.answered', payload: { questionId: THERMO_Q, answer: 'Colder' } },
+      ])
+    })
+
+    it('clears the prompt once answered', async () => {
+      const questions = useQuestionStore()
+      questions.askQuestion(THERMO_Q)
+
+      render(HiderAnswerPrompt)
+      await nextTick()
+      await fireEvent.click(screen.getByTestId('hider-answer-hotter'))
+      await nextTick()
+
+      expect(screen.queryByTestId('hider-answer-prompt')).not.toBeInTheDocument()
+    })
+  })
 })

@@ -53,6 +53,25 @@ const pendingCategory = computed(() => {
   return getCategoryById(pendingCategoryId.value)
 })
 
+/**
+ * The pending question's absolute answer deadline in epoch ms (THERMO-003), or
+ * null for a pre-THERMO-003 record — those fall back to the old mount-anchored
+ * countdown so old persisted state still ticks.
+ *
+ * The asking view supplies its game size when deriving the deadline, so the
+ * window already matches what this view displays. Deliberately NOT re-derived
+ * or sanity-checked against the category here: a resumed question legitimately
+ * has less time left than the full window, so any "does the remaining time look
+ * like the window" check would reject exactly the mid-question resume this
+ * feature exists to support.
+ */
+const pendingDeadline = computed(() => {
+  const d = questionStore.pendingQuestion?.responseDeadline
+  if (!d) return null
+  const ms = d.getTime()
+  return Number.isNaN(ms) ? null : ms
+})
+
 const remaining = computed(() => {
   return Math.max(0, initialTimeMs.value - elapsed.value)
 })
@@ -107,7 +126,15 @@ function tick() {
   if (isPaused.value) return
 
   if (startTimestamp !== null) {
-    elapsed.value = pausedElapsed + (Date.now() - startTimestamp)
+    // THERMO-003: when the question carries an absolute deadline, count to THAT
+    // instant rather than accumulating from this device's start time. Both
+    // devices then read the same remaining time regardless of WS latency, and a
+    // refresh resumes mid-question instead of restarting at the full duration.
+    const deadline = pendingDeadline.value
+    elapsed.value =
+      deadline !== null
+        ? Math.min(initialTimeMs.value, Math.max(0, initialTimeMs.value - (deadline - Date.now())))
+        : pausedElapsed + (Date.now() - startTimestamp)
 
     // Check for low time alert
     if (!hasAlerted.value && remaining.value <= LOW_TIME_THRESHOLD_MS) {
@@ -158,13 +185,21 @@ function startTimer() {
 
   const responseTimeMs = getResponseTimeMs()
   initialTimeMs.value = responseTimeMs
-  elapsed.value = 0
   pausedElapsed = 0
   isPaused.value = false
   hasAlerted.value = false
   hasExpired.value = false
   isRunning.value = true
   startTimestamp = Date.now()
+
+  // With a deadline (THERMO-003) the elapsed time is already determined — seed
+  // it now so the first render shows the true remaining time rather than the
+  // full duration for one tick.
+  const deadline = pendingDeadline.value
+  elapsed.value =
+    deadline !== null
+      ? Math.min(responseTimeMs, Math.max(0, responseTimeMs - (deadline - Date.now())))
+      : 0
 
   intervalId = setInterval(tick, 100)
 }

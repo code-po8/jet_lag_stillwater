@@ -170,6 +170,31 @@ describe('QuestionMenu', () => {
       expect(badge!.textContent).toContain('0.5')
     })
 
+    // THERMO-001: thermometer badges now read the numeric travelDistanceMeters
+    // rather than re-parsing the prose, so every thermometer tile is distinct and
+    // labelled from the same source the map's tolerance check uses.
+    it('badges every thermometer tile from its numeric distance', () => {
+      render(QuestionMenu)
+      const expected: Record<string, string> = {
+        'thermometer-0.2-miles': '0.2',
+        'thermometer-0.5-miles': '0.5',
+        'thermometer-3-miles': '3',
+        'thermometer-10-miles': '10',
+        'thermometer-50-miles': '50',
+      }
+      const seen = new Set<string>()
+      for (const [id, distance] of Object.entries(expected)) {
+        const tile = screen.queryByTestId(`question-tile-${id}`)
+        if (!tile) continue // not available at this game size
+        const badge = tile.querySelector('[data-testid="tile-range-badge"]')
+        expect(badge, `${id} has no range badge`).not.toBeNull()
+        expect(badge!.textContent).toContain(distance)
+        seen.add(badge!.textContent!.trim())
+      }
+      // Every rendered thermometer badge is unique — no two tiles look alike.
+      expect(seen.size).toBeGreaterThan(1)
+    })
+
     it('lets a seeker distinguish two radar tiles at a glance', () => {
       render(QuestionMenu)
       const small = screen

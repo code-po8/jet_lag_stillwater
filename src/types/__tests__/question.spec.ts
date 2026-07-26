@@ -9,6 +9,8 @@ import {
   getResponseTime,
   isCategoryAvailable,
   getCategoriesForGameSize,
+  THERMOMETER_ANSWERS,
+  isThermometerAnswer,
 } from '../question'
 
 describe('QuestionCategory', () => {
@@ -17,45 +19,47 @@ describe('QuestionCategory', () => {
   })
 
   it('should include Matching category', () => {
-    const matching = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Matching)
+    const matching = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Matching)
     expect(matching).toBeDefined()
     expect(matching?.name).toBe('Matching')
     expect(matching?.format).toBe('Is your nearest _ the same as my nearest _?')
   })
 
   it('should include Measuring category', () => {
-    const measuring = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Measuring)
+    const measuring = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Measuring)
     expect(measuring).toBeDefined()
     expect(measuring?.name).toBe('Measuring')
     expect(measuring?.format).toBe('Compared to me, are you closer to or further from _?')
   })
 
   it('should include Radar category', () => {
-    const radar = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Radar)
+    const radar = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Radar)
     expect(radar).toBeDefined()
     expect(radar?.name).toBe('Radar')
     expect(radar?.format).toBe('Are you within _ of me?')
   })
 
   it('should include Thermometer category', () => {
-    const thermometer = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Thermometer)
+    const thermometer = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Thermometer)
     expect(thermometer).toBeDefined()
     expect(thermometer?.name).toBe('Thermometer')
     expect(thermometer?.format).toBe('After traveling _, am I hotter or colder?')
   })
 
   it('should include Photo category', () => {
-    const photo = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Photo)
+    const photo = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Photo)
     expect(photo).toBeDefined()
     expect(photo?.name).toBe('Photo')
     expect(photo?.format).toBe('Send us a photo of _')
   })
 
   it('should include Tentacle category', () => {
-    const tentacle = QUESTION_CATEGORIES.find(c => c.id === QuestionCategoryId.Tentacle)
+    const tentacle = QUESTION_CATEGORIES.find((c) => c.id === QuestionCategoryId.Tentacle)
     expect(tentacle).toBeDefined()
     expect(tentacle?.name).toBe('Tentacle')
-    expect(tentacle?.format).toBe('Of all the [location type] within [distance] of me, which are you closest to?')
+    expect(tentacle?.format).toBe(
+      'Of all the [location type] within [distance] of me, which are you closest to?',
+    )
   })
 
   it('should have correct draw and keep values for each category', () => {
@@ -239,7 +243,7 @@ describe('getCategoriesForGameSize', () => {
   it('should return 5 categories for Small game size (no Tentacle)', () => {
     const categories = getCategoriesForGameSize(GameSize.Small)
     expect(categories).toHaveLength(5)
-    expect(categories.map(c => c.id)).not.toContain(QuestionCategoryId.Tentacle)
+    expect(categories.map((c) => c.id)).not.toContain(QuestionCategoryId.Tentacle)
   })
 
   it('should return all 6 categories for Medium and Large game sizes', () => {
@@ -248,5 +252,26 @@ describe('getCategoriesForGameSize', () => {
 
     const largeCategories = getCategoriesForGameSize(GameSize.Large)
     expect(largeCategories).toHaveLength(6)
+  })
+})
+
+// THERMO-004: in-app thermometer answers use canonical values so the map's
+// shading logic and the history view can rely on the spelling, rather than
+// each call site inventing its own casing.
+describe('thermometer answers (THERMO-004)', () => {
+  it('offers exactly Hotter and Colder', () => {
+    expect(THERMOMETER_ANSWERS).toEqual(['Hotter', 'Colder'])
+  })
+
+  it('recognises the canonical values', () => {
+    expect(isThermometerAnswer('Hotter')).toBe(true)
+    expect(isThermometerAnswer('Colder')).toBe(true)
+  })
+
+  it('rejects other answers, including different casing', () => {
+    expect(isThermometerAnswer('hotter')).toBe(false)
+    expect(isThermometerAnswer('COLDER')).toBe(false)
+    expect(isThermometerAnswer('Yes')).toBe(false)
+    expect(isThermometerAnswer('')).toBe(false)
   })
 })

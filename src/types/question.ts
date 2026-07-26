@@ -80,6 +80,35 @@ export interface Question {
   isStillwaterCustom?: boolean
   /** Additional instructions or rules for this question */
   instructions?: string
+  /**
+   * Travel distance in meters for a thermometer question (THERMO-001).
+   *
+   * The distance is also stated in `text` ("After traveling 0.2 miles, …"), but
+   * the map needs it as a NUMBER to compare against the seeker's placed start→end
+   * span. Two separate prose regexes used to re-derive it (the map's vector label
+   * and the question tile's badge); this is the single source of truth for both,
+   * and for the tolerance check in THERMO-002.
+   *
+   * Only set on thermometer questions.
+   */
+  travelDistanceMeters?: number
+}
+
+/**
+ * The two possible answers to a thermometer question (THERMO-004).
+ *
+ * `AskedQuestion.answer` stays a free-text string — the seeker can transcribe
+ * whatever the hider said out of band, and other categories answer in prose —
+ * but every in-app thermometer answer uses one of these exact values, so the
+ * map's shading logic and the history view can rely on the spelling.
+ */
+export const THERMOMETER_ANSWERS = ['Hotter', 'Colder'] as const
+
+export type ThermometerAnswer = (typeof THERMOMETER_ANSWERS)[number]
+
+/** Whether `answer` is one of the canonical thermometer answers. */
+export function isThermometerAnswer(answer: string): answer is ThermometerAnswer {
+  return (THERMOMETER_ANSWERS as readonly string[]).includes(answer)
 }
 
 /**
@@ -96,6 +125,19 @@ export interface AskedQuestion {
   askedAt: Date
   /** When the answer was provided (optional, for tracking response time) */
   answeredAt?: Date
+  /**
+   * Absolute instant by which the hider should answer (THERMO-003).
+   *
+   * Set once, by the device that asks, and carried to the other device on the
+   * wire. The countdown used to be anchored to each device's own mount time,
+   * which meant the two clocks drifted apart by the WS round-trip and a refresh
+   * restarted the timer at the full duration. An absolute deadline makes both
+   * devices count down to the same instant and makes a reload resume correctly.
+   *
+   * Optional and backward-compatible: pre-THERMO-003 records omit it, and the
+   * timer falls back to its old mount-anchored behaviour for those.
+   */
+  responseDeadline?: Date
   /** Whether the question was vetoed by the hider */
   vetoed?: boolean
   /** Whether this is a re-ask (costs double cards) */

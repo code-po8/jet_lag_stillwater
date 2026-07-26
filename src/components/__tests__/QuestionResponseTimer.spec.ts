@@ -12,6 +12,10 @@ import { QuestionCategoryId, GameSize } from '@/types/question'
  */
 function setupGameWithPendingQuestion(
   categoryId: QuestionCategoryId = QuestionCategoryId.Matching,
+  // THERMO-003: the ask derives an absolute deadline, and some categories' answer
+  // windows scale with the play area — so the size used to ASK must match the
+  // size the timer renders at, exactly as the real views now thread it through.
+  gameSize: GameSize = GameSize.Small,
 ) {
   const gameStore = useGameStore()
   const questionStore = useQuestionStore()
@@ -26,7 +30,7 @@ function setupGameWithPendingQuestion(
   // Find a question from the specified category
   const questions = questionStore.getAvailableQuestions(categoryId)
   if (questions.length > 0) {
-    questionStore.askQuestion(questions[0]!.id)
+    questionStore.askQuestion(questions[0]!.id, undefined, undefined, undefined, gameSize)
   }
 
   return { gameStore, questionStore }
@@ -90,7 +94,7 @@ describe('QuestionResponseTimer', () => {
     })
 
     it('should countdown from 20:00 for photo questions in large games', async () => {
-      setupGameWithPendingQuestion(QuestionCategoryId.Photo)
+      setupGameWithPendingQuestion(QuestionCategoryId.Photo, GameSize.Large)
 
       render(QuestionResponseTimer, { props: { gameSize: GameSize.Large } })
       await nextTick()
@@ -352,6 +356,99 @@ describe('QuestionResponseTimer', () => {
       const timer = screen.getByTestId('question-response-timer')
       // Uses response-timer class with padding via scoped CSS
       expect(timer.className).toMatch(/response-timer/)
+    })
+  })
+
+  // THERMO-003: the countdown used to be anchored to each device's mount time,
+  // so the two devices drifted apart by the WS round-trip and a refresh
+  // restarted it at the full duration. It now counts down to the question's
+  // absolute deadline.
+  describe('deadline-driven countdown (THERMO-003)', () => {
+    function setupWithDeadline(msFromNow: number) {
+      const gameStore = useGameStore()
+      const questionStore = useQuestionStore()
+      gameStore.addPlayer('Alice')
+      gameStore.addPlayer('Bob')
+      gameStore.startRound(gameStore.players[0]!.id)
+      gameStore.startSeeking()
+      questionStore.askQuestion(
+        'thermometer-0.5-miles',
+        undefined,
+        undefined,
+        new Date(Date.now() + msFromNow),
+      )
+      return { gameStore, questionStore }
+    }
+
+    it('shows the time remaining to the deadline, not the full duration', async () => {
+      // 90s left of what is nominally a 5-minute window.
+      setupWithDeadline(90_000)
+
+      render(QuestionResponseTimer, { props: { gameSize: GameSize.Small } })
+      await nextTick()
+
+      expect(screen.getByTestId('timer-display')).toHaveTextContent('1:30')
+    })
+
+    it('resumes mid-question rather than restarting (simulated refresh)', async () => {
+      // A question asked 4 minutes ago has 1 minute left; a freshly-mounted
+      // component must show 1:00, not 5:00.
+      setupWithDeadline(60_000)
+
+      render(QuestionResponseTimer, { props: { gameSize: GameSize.Small } })
+      await nextTick()
+
+      expect(screen.getByTestId('timer-display')).toHaveTextContent('1:00')
+    })
+
+    it('counts down as time passes', async () => {
+      setupWithDeadline(90_000)
+      render(QuestionResponseTimer, { props: { gameSize: GameSize.Small } })
+      await nextTick()
+
+      vi.advanceTimersByTime(30_000)
+      await nextTick()
+
+      expect(screen.getByTestId('timer-display')).toHaveTextContent('1:00')
+    })
+
+    it('reads the same on both devices for the same deadline', async () => {
+      // Two components over one store = two devices sharing one deadline.
+      setupWithDeadline(90_000)
+
+      const seeker = render(QuestionResponseTimer, {
+        props: { gameSize: GameSize.Small, role: 'seeker' },
+      })
+      await nextTick()
+      const seekerText = seeker.getByTestId('timer-display').textContent
+      cleanup()
+
+      const hider = render(QuestionResponseTimer, {
+        props: { gameSize: GameSize.Small, role: 'hider' },
+      })
+      await nextTick()
+
+      expect(hider.getByTestId('timer-display').textContent).toBe(seekerText)
+    })
+
+    it('floors at zero once the deadline has passed', async () => {
+      setupWithDeadline(-5_000) // already expired
+
+      render(QuestionResponseTimer, { props: { gameSize: GameSize.Small } })
+      await nextTick()
+
+      expect(screen.getByTestId('timer-display')).toHaveTextContent('0:00')
+    })
+
+    it('stops when the question is answered', async () => {
+      const { questionStore } = setupWithDeadline(90_000)
+      render(QuestionResponseTimer, { props: { gameSize: GameSize.Small } })
+      await nextTick()
+
+      questionStore.answerQuestion('thermometer-0.5-miles', 'Hotter')
+      await nextTick()
+
+      expect(screen.queryByTestId('question-response-timer')).not.toBeInTheDocument()
     })
   })
 
