@@ -1,14 +1,10 @@
 {
   "headers": [
     {
-      "//": "Content-hashed build output (issue #42 follow-up: cache busting).",
-      "//2": "Vite fingerprints everything under /assets/, so the filename CHANGES whenever the bytes change. That makes these safe to cache forever — a new deploy ships new filenames, and nothing can serve a stale one. Scoped to assets/ so it can never match sw.js or registerSW.js at the root, which must stay revalidated.",
       "source": "assets/**",
       "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
     },
     {
-      "//": "Everything at the root is UNHASHED and is what bootstraps the app: index.html names the hashed bundle, sw.js decides when the PWA updates, registerSW.js registers it, and the manifest describes the install. A stale copy of any of these pins the user to an old build no matter how correct the hashed assets are — which is exactly the failure we hit in production.",
-      "//2": "`no-cache` still allows storing + an ETag revalidation, so this is one cheap 304 per load, not a full re-download.",
       "source": "*.@(html|js|json|webmanifest)",
       "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
     }
