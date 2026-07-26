@@ -14,6 +14,7 @@ import BottomNav, { type NavTab } from '@/components/BottomNav.vue'
 import RoundSummary from '@/components/RoundSummary.vue'
 import HidingDurationTimer from '@/components/HidingDurationTimer.vue'
 import HidingPeriodTimer from '@/components/HidingPeriodTimer.vue'
+import QuestionResponseTimer from '@/components/QuestionResponseTimer.vue'
 import QuestionHistory from '@/components/QuestionHistory.vue'
 import MapPanel from '@/components/MapPanel.vue'
 import AdminPanel from '@/components/AdminPanel.vue'
@@ -425,6 +426,18 @@ function handleEndGame() {
           <HidingPeriodTimer v-if="isHidingPeriod" :role="currentViewRole" />
           <!-- Show HidingDurationTimer during seeking/end-game -->
           <HidingDurationTimer v-else />
+          <!--
+            Response countdown (THERMO-003). It also renders on the seeker's
+            Questions tab and the hider's Cards tab, but neither reaches a seeker
+            placing thermometer points on the Map tab — and the tab named
+            "Timers" is where both players look for a clock. Shown to BOTH roles
+            so they see the same remaining time.
+          -->
+          <QuestionResponseTimer
+            v-if="questionStore.hasPendingQuestion"
+            :role="currentViewRole"
+            :game-size="props.gameSize"
+          />
         </div>
 
         <!-- Cards Tab - Shows HiderView with cards -->
@@ -437,6 +450,7 @@ function handleEndGame() {
         <div v-else-if="currentTab === 'map'" class="gameplay-map-tab" data-testid="map-tab">
           <MapPanel
             :auto-place-vector="autoPlaceVector"
+            :game-size="props.gameSize"
             @vector-placement-armed="autoPlaceVector = null"
           />
         </div>

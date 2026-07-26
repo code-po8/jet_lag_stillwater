@@ -26,6 +26,7 @@ import { useCardStore } from '@/stores/cardStore'
 import { useSync } from './useSync'
 import { useGeolocation } from './useGeolocation'
 import type { GameEventKind, QuestionLogEntry } from '@/services/sync/protocol'
+import type { GameSize } from '@/types/question'
 
 /** Common shape of the precondition-guarded store actions we replay. */
 type ApplyResult = { success: boolean; error?: string }
@@ -53,6 +54,17 @@ function parseAskedFrom(raw: unknown): LatLng | undefined {
  */
 function parseLatLng(raw: unknown): LatLng | undefined {
   return parseAskedFrom(raw)
+}
+
+/**
+ * Validate an inbound response deadline (THERMO-003). Garbage on the wire must
+ * not become an `Invalid Date` — that would render as "NaN" in the countdown —
+ * so return undefined and let the store derive a local fallback instead.
+ */
+function parseDeadline(raw: unknown): Date | undefined {
+  if (typeof raw !== 'string') return undefined
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? undefined : d
 }
 
 export type QuestionCurseSync = ReturnType<typeof createQuestionCurseSync>
@@ -94,11 +106,22 @@ function createQuestionCurseSync() {
    * What changes is that both go out in the same turn, so the hider never sees a
    * thermometer question without the points needed to answer it.
    */
-  function askQuestion(questionId: string, thermometerVector?: { start: LatLng; end: LatLng }) {
+  function askQuestion(
+    questionId: string,
+    thermometerVector?: { start: LatLng; end: LatLng },
+    gameSize?: GameSize,
+  ) {
     const askedFrom = ownAskedFrom()
-    const res = questions.askQuestion(questionId, askedFrom, thermometerVector)
+    const res = questions.askQuestion(questionId, askedFrom, thermometerVector, undefined, gameSize)
     if (res.success) {
-      emit('question.asked', { questionId, ...(askedFrom ? { askedFrom } : {}) })
+      // THERMO-003: relay the deadline this device computed so the hider counts
+      // down to the same instant rather than re-anchoring on arrival.
+      const responseDeadline = questions.pendingQuestion?.responseDeadline
+      emit('question.asked', {
+        questionId,
+        ...(askedFrom ? { askedFrom } : {}),
+        ...(responseDeadline ? { responseDeadline: responseDeadline.toISOString() } : {}),
+      })
       if (thermometerVector) {
         emit('question.vector', {
           questionId,
@@ -195,9 +218,16 @@ function createQuestionCurseSync() {
         case 'question.asked':
           if (typeof payload.questionId === 'string')
             // Carry the asker's ask-time position from the wire (MAP-009) so the
-            // hider pins where the question was measured from. Missing/malformed
-            // → undefined, and the ask still applies.
-            res = questions.askQuestion(payload.questionId, parseAskedFrom(payload.askedFrom))
+            // hider pins where the question was measured from, and the asking
+            // device's response deadline (THERMO-003) so both clocks agree.
+            // Missing/malformed → undefined, and the ask still applies with a
+            // locally-derived deadline.
+            res = questions.askQuestion(
+              payload.questionId,
+              parseAskedFrom(payload.askedFrom),
+              undefined,
+              parseDeadline(payload.responseDeadline),
+            )
           break
         case 'question.answered':
           if (typeof payload.questionId === 'string' && typeof payload.answer === 'string') {

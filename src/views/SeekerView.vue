@@ -156,7 +156,9 @@ function submitThermoDraft() {
   const end = thermoDraft.end.value
   if (!id || !start || !end) return
 
-  const res = questionSync.askQuestion(id, { start, end })
+  // Pass the game size so the response deadline matches the window the timers
+  // actually display (THERMO-003) — some categories scale with the play area.
+  const res = questionSync.askQuestion(id, { start, end }, props.gameSize)
   // A rejected ask (something else went pending meanwhile) keeps the draft so
   // the seeker can retry rather than silently losing their placed points.
   if (res.success) thermoDraft.discard()
@@ -433,6 +435,7 @@ function handleCurseActivationCancel() {
     <AskQuestionModal
       :question="selectedQuestion"
       :is-reask="isReaskMode"
+      :game-size="gameSize"
       @cancel="handleModalClose"
       @close="handleModalCloseRequest"
       @asked="handleQuestionAsked"

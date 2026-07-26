@@ -389,7 +389,11 @@ describe('AskQuestionModal', () => {
       render(AskQuestionModal, { props: { question: testQuestion } })
       await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
 
-      expect(sent).toEqual([{ kind: 'question.asked', payload: { questionId: testQuestion.id } }])
+      expect(sent).toHaveLength(1)
+      expect(sent[0]).toMatchObject({
+        kind: 'question.asked',
+        payload: { questionId: testQuestion.id },
+      })
     })
 
     it('does NOT broadcast when offline (no room)', async () => {

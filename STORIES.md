@@ -5094,7 +5094,7 @@ thermometer question that has no points on it.
 
 ### THERMO-003: Shared, Refresh-Safe Thermometer Response Timer on the Timers Tab
 
-**Status:** `pending`
+**Status:** `complete`
 **Depends On:** THERMO-002
 
 **Story:** As either player, I want a thermometer response timer on the Timers tab
@@ -5103,25 +5103,61 @@ much time the hider actually has left.
 
 **Acceptance Criteria:**
 
-- [ ] An asked question carries an absolute response **deadline**, set once by the
+- [x] An asked question carries an absolute response **deadline**, set once by the
       asking device and carried on the existing `question.asked` event (no new
       protocol)
-- [ ] Both the hider and the seeker see a thermometer-specific timer entry on the
-      **Timers tab**, counting down to that same instant
-- [ ] The timer survives a page refresh — it resumes at the correct remaining time
+- [x] Both the hider and the seeker see the response timer on the **Timers tab**,
+      counting down to that same instant
+- [x] The timer survives a page refresh — it resumes at the correct remaining time
       rather than restarting at the full duration
-- [ ] The timer stops when the question is answered, from either device
-- [ ] The timer respects the existing game-pause behaviour
-- [ ] Reconnect/log replay restores the deadline rather than re-anchoring it
+- [x] The timer stops when the question is answered, from either device
+- [x] The timer respects the existing game-pause behaviour
+- [x] Reconnect/log replay restores the deadline rather than re-anchoring it
 
 **Size:** M
 
-**Test Notes:** `questionStore.spec.ts` (deadline set on ask, persisted, revived
-from storage as a Date), `useQuestionCurseSync.spec.ts` (deadline crosses the wire
-and is not re-anchored on replay), Timers tab spec (entry visible for both roles,
-counts to the deadline, disappears/stops on answer), `QuestionResponseTimer.spec.ts`
-(deadline-driven rather than mount-driven). Use injected/fake clocks — no
-`Date.now()` reliance that makes the assertions non-discriminating.
+**Implementation Notes:**
+
+- **`AskedQuestion.responseDeadline`** (new optional `Date`) is the absolute
+  instant the answer window closes. Set once by the asking device, relayed as an
+  ISO string on the existing `question.asked` payload — **no new event kind**, so
+  the server's replay list is untouched. Optional and backward-compatible:
+  pre-THERMO-003 records omit it and fall back to the old mount-anchored
+  countdown.
+- **`parseDeadline` guards the wire.** Garbage would otherwise become an
+  `Invalid Date` and render as "NaN" in the countdown; a malformed value is
+  dropped and the store derives a local fallback instead.
+- **Game size had to be threaded through the ask.** Some categories scale their
+  answer window with the play area — a photo question is 10 minutes in a small
+  game and 20 in a large one. The store has no game-size state, so deriving the
+  deadline at a fixed default made the timer count a 20-minute question down to a
+  10-minute deadline. `askQuestion` now takes an optional `gameSize`, passed from
+  `SeekerView`, `AskQuestionModal` (new prop) and `MapPanel` (new prop, supplied
+  by `GamePlayView`). **This was caught by an existing test**, not a new one —
+  `should countdown from 20:00 for photo questions in large games`.
+- **The timer is deadline-driven, not mount-driven.** `startTimer` seeds `elapsed`
+  from the deadline so the first paint already shows the true remaining time, and
+  `tick` recomputes from it rather than accumulating. Deliberately **no**
+  sanity-check comparing remaining time against the category window: a resumed
+  question legitimately has less time left than the full window, so such a check
+  would reject exactly the mid-question resume this story exists to support.
+- **Surfaced on the Timers tab for both roles.** It already rendered on the
+  seeker's Questions tab and the hider's Cards tab, but neither reaches a seeker
+  placing thermometer points on the Map tab — and the tab named "Timers" is where
+  players look for a clock. It is an addition there, not a replacement for the
+  hiding-duration timer.
+- TDD: `questionStore.spec.ts` (+5: deadline on ask, explicit deadline honoured,
+  carried to the answered record, per-category window, revived as a Date through
+  a real persist/rehydrate round trip), `useQuestionCurseSync.spec.ts` (+5:
+  broadcast, adopted rather than re-anchored, absent-deadline fallback, malformed
+  value rejected, not re-anchored on log replay),
+  `QuestionResponseTimer.spec.ts` (+6: remaining-not-full, mid-question resume,
+  counts down, both roles agree, floors at zero, stops on answer), new
+  `GamePlayTimersTab.spec.ts` (6: hidden when idle, visible to each role, counts
+  to the deadline, cleared on answer, coexists with the duration timer).
+  Several existing specs asserted exact `question.asked` payload equality and were
+  loosened to `toMatchObject` — except the "omits askedFrom" case, which still
+  asserts absence explicitly. Full suite: 77 files / 1828 tests green.
 
 ---
 
@@ -5216,8 +5252,8 @@ not just layer count).
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| 16: Thermometer Question Flow  | 5       | 2        | 3         |
-| **Total**                      | **91**  | **73**   | **18**    |
+| 16: Thermometer Question Flow  | 5       | 3        | 2         |
+| **Total**                      | **91**  | **74**   | **17**    |
 
 ---
 

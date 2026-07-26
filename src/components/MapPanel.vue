@@ -19,7 +19,7 @@ import { useVectorShades, type LatLng } from '@/composables/useVectorShades'
 import { useThermometerDraft, isSpanOffTarget } from '@/composables/useThermometerDraft'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
 import { useQuestionStore } from '@/stores/questionStore'
-import { getCategoryById, QuestionCategoryId } from '@/types/question'
+import { getCategoryById, QuestionCategoryId, GameSize } from '@/types/question'
 import {
   DISTANCE_UNITS,
   DEFAULT_DISTANCE_UNIT,
@@ -40,8 +40,14 @@ const props = withDefaults(
      * rather than having to find the "Place pins" button first.
      */
     autoPlaceVector?: string | null
+    /**
+     * Play area size (THERMO-003). Only used when this panel asks a staged
+     * thermometer question, to derive a response deadline matching the window
+     * the timers display.
+     */
+    gameSize?: GameSize
   }>(),
-  { autoPlaceVector: null },
+  { autoPlaceVector: null, gameSize: GameSize.Small },
 )
 
 const emit = defineEmits<{
@@ -314,7 +320,7 @@ function sendThermometerVector() {
   const end = { lat: thermoEnd.value.lat, lng: thermoEnd.value.lng }
 
   if (stagedThermometer.value === id) {
-    const res = questionSync.askQuestion(id, { start, end })
+    const res = questionSync.askQuestion(id, { start, end }, props.gameSize)
     // A rejected ask (e.g. something else went pending in the meantime) keeps
     // the staged question and the placed pins so the seeker can retry.
     if (!res.success) return

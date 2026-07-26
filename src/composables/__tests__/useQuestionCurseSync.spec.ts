@@ -52,7 +52,11 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     const bridge = useQuestionCurseSync()
     bridge.askQuestion(RADAR_Q)
 
-    expect(sent).toEqual([{ kind: 'question.asked', payload: { questionId: RADAR_Q } }])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      kind: 'question.asked',
+      payload: { questionId: RADAR_Q },
+    })
   })
 
   it('does NOT emit when offline (no room)', () => {
@@ -203,7 +207,11 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     // the same question.asked event so the hider sees the pending question.
     const res = bridge.reaskQuestion(RADAR_Q)
     expect(res.success).toBe(true)
-    expect(sent).toEqual([{ kind: 'question.asked', payload: { questionId: RADAR_Q } }])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      kind: 'question.asked',
+      payload: { questionId: RADAR_Q },
+    })
   })
 
   it('emits question.asked with the NEW id when a randomize succeeds in a room', () => {
@@ -225,7 +233,7 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]!.kind).toBe('question.asked')
     const newId = questions.pendingQuestion!.questionId
-    expect(sent[0]!.payload).toEqual({ questionId: newId })
+    expect(sent[0]!.payload).toMatchObject({ questionId: newId })
     expect(newId).not.toBe(RADAR_Q)
   })
 
@@ -242,12 +250,11 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     const bridge = useQuestionCurseSync()
     bridge.askQuestion(RADAR_Q)
 
-    expect(sent).toEqual([
-      {
-        kind: 'question.asked',
-        payload: { questionId: RADAR_Q, askedFrom: { lat: 36.12, lng: -97.07 } },
-      },
-    ])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      kind: 'question.asked',
+      payload: { questionId: RADAR_Q, askedFrom: { lat: 36.12, lng: -97.07 } },
+    })
     expect(questions.pendingQuestion?.askedFrom).toEqual({ lat: 36.12, lng: -97.07 })
   })
 
@@ -261,7 +268,9 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     const bridge = useQuestionCurseSync()
     bridge.askQuestion(RADAR_Q)
 
-    expect(sent).toEqual([{ kind: 'question.asked', payload: { questionId: RADAR_Q } }])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.payload.questionId).toBe(RADAR_Q)
+    expect(sent[0]!.payload).not.toHaveProperty('askedFrom')
   })
 
   it('applies an inbound askedFrom to the local (hider) store', () => {
@@ -307,6 +316,81 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     expect(questions.pendingQuestion?.askedFrom).toBeUndefined()
   })
 
+  // ── THERMO-003: shared response deadline ──
+  // Each device used to start its own countdown when its store saw the question,
+  // so the two drifted by the WS round-trip. The ASKING device's deadline is
+  // authoritative and rides along on question.asked.
+  describe('response deadline (THERMO-003)', () => {
+    it('broadcasts the deadline the asking device chose', () => {
+      enterRoom()
+      const sync = useSync()
+      const sent: Array<{ kind: string; payload: Record<string, unknown> }> = []
+      sync.sendGameEvent = (kind, payload) =>
+        sent.push({ kind, payload: payload as Record<string, unknown> })
+
+      const questions = useQuestionStore()
+      const bridge = useQuestionCurseSync()
+      bridge.askQuestion(RADAR_Q)
+
+      const local = questions.pendingQuestion!.responseDeadline!.getTime()
+      expect(sent[0]!.payload.responseDeadline).toBe(new Date(local).toISOString())
+    })
+
+    it('adopts the remote deadline instead of re-anchoring on arrival', () => {
+      const questions = useQuestionStore()
+      const bridge = useQuestionCurseSync()
+      // A deadline well away from "now + category default" so a re-anchor is
+      // unmistakable.
+      const remote = new Date(Date.now() + 42_000)
+
+      bridge.applyRemoteEvent('question.asked', {
+        questionId: RADAR_Q,
+        responseDeadline: remote.toISOString(),
+      })
+
+      expect(questions.pendingQuestion?.responseDeadline?.getTime()).toBe(remote.getTime())
+    })
+
+    it('falls back to a locally-derived deadline when the wire omits one', () => {
+      const questions = useQuestionStore()
+      const bridge = useQuestionCurseSync()
+
+      bridge.applyRemoteEvent('question.asked', { questionId: RADAR_Q })
+
+      // Backward compatible with pre-THERMO-003 senders: still counts down.
+      expect(questions.pendingQuestion?.responseDeadline).toBeInstanceOf(Date)
+    })
+
+    it('ignores a malformed deadline rather than producing an Invalid Date', () => {
+      const questions = useQuestionStore()
+      const bridge = useQuestionCurseSync()
+
+      bridge.applyRemoteEvent('question.asked', {
+        questionId: RADAR_Q,
+        responseDeadline: 'not-a-date',
+      })
+
+      const deadline = questions.pendingQuestion?.responseDeadline
+      expect(deadline).toBeInstanceOf(Date)
+      expect(Number.isNaN(deadline!.getTime())).toBe(false)
+    })
+
+    it('does not re-anchor the deadline when the log is replayed on reconnect', () => {
+      const questions = useQuestionStore()
+      const bridge = useQuestionCurseSync()
+      const remote = new Date(Date.now() + 42_000)
+
+      bridge.applyQuestionLog([
+        {
+          kind: 'question.asked',
+          payload: { questionId: RADAR_Q, responseDeadline: remote.toISOString() },
+        },
+      ])
+
+      expect(questions.pendingQuestion?.responseDeadline?.getTime()).toBe(remote.getTime())
+    })
+  })
+
   // ── issue #29: thermometer travel vector (start/end pins) ──
   const THERMO_Q = 'thermometer-0.5-miles'
   const start = { lat: 36.12, lng: -97.07 }
@@ -344,10 +428,16 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     const bridge = useQuestionCurseSync()
     bridge.askQuestion(THERMO_Q, { start, end })
 
-    expect(sent).toEqual([
-      { kind: 'question.asked', payload: { questionId: THERMO_Q } },
-      { kind: 'question.vector', payload: { questionId: THERMO_Q, start, end } },
-    ])
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toMatchObject({
+      kind: 'question.asked',
+      payload: { questionId: THERMO_Q },
+    })
+    // The vector event carries exactly the endpoints, nothing more.
+    expect(sent[1]).toEqual({
+      kind: 'question.vector',
+      payload: { questionId: THERMO_Q, start, end },
+    })
     expect(questions.pendingQuestion?.thermometerVector).toEqual({ start, end })
   })
 

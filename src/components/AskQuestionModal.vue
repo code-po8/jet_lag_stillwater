@@ -2,16 +2,24 @@
 import { ref, computed, watch } from 'vue'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
-import { getCategoryById, QuestionCategoryId, type Question } from '@/types/question'
+import { getCategoryById, QuestionCategoryId, GameSize, type Question } from '@/types/question'
 import { formatMiles } from '@/utils/distanceUnits'
 
 interface Props {
   question: Question | null
   isReask?: boolean
+  /**
+   * Play area size (THERMO-003). Only used to derive the response deadline —
+   * some categories' answer windows scale with the play area, and a deadline
+   * computed at the wrong size would make the timer count a 20-minute question
+   * down to 10.
+   */
+  gameSize?: GameSize
 }
 
 const props = withDefaults(defineProps<Props>(), {
   isReask: false,
+  gameSize: GameSize.Small,
 })
 
 const emit = defineEmits<{
@@ -175,7 +183,7 @@ function handleAsk() {
   // the sync bridge so the ask broadcasts to the room (QSYNC-004).
   const result = props.isReask
     ? questionSync.reaskQuestion(props.question.id)
-    : questionSync.askQuestion(props.question.id)
+    : questionSync.askQuestion(props.question.id, undefined, props.gameSize)
 
   if (result.success) {
     showConfirmation.value = true

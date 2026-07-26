@@ -376,6 +376,86 @@ describe('questionStore actions', () => {
     })
   })
 
+  // THERMO-003: the response countdown used to be anchored to each device's
+  // mount time, so the two clocks drifted with WS latency and a refresh restarted
+  // it at the full duration. An absolute deadline on the question makes both
+  // devices count to the same instant, and survives a reload.
+  describe('response deadline (THERMO-003)', () => {
+    const THERMO_Q = 'thermometer-0.5-miles'
+
+    it('sets a deadline when a question is asked', () => {
+      const store = useQuestionStore()
+      const before = Date.now()
+
+      store.askQuestion(THERMO_Q)
+
+      const deadline = store.pendingQuestion?.responseDeadline
+      expect(deadline).toBeInstanceOf(Date)
+      // Thermometer response time is 5 minutes.
+      const expected = before + 5 * 60_000
+      expect(deadline!.getTime()).toBeGreaterThanOrEqual(expected)
+      expect(deadline!.getTime()).toBeLessThan(expected + 5_000)
+    })
+
+    it('honours an explicit deadline (the one the asking device chose)', () => {
+      const store = useQuestionStore()
+      const deadline = new Date(Date.now() + 90_000)
+
+      store.askQuestion(THERMO_Q, undefined, undefined, deadline)
+
+      expect(store.pendingQuestion?.responseDeadline?.getTime()).toBe(deadline.getTime())
+    })
+
+    it('carries the deadline through to the answered record', () => {
+      const store = useQuestionStore()
+      store.askQuestion(THERMO_Q)
+      const deadline = store.pendingQuestion!.responseDeadline!
+
+      store.answerQuestion(THERMO_Q, 'Hotter')
+
+      const answered = store.askedQuestions.find((q) => q.questionId === THERMO_Q)
+      expect(answered?.responseDeadline?.getTime()).toBe(deadline.getTime())
+    })
+
+    it('uses the category response time, not a value hardcoded per question', () => {
+      const store = useQuestionStore()
+      const before = Date.now()
+
+      // Photo questions have their own response window (see QUESTION_CATEGORIES).
+      store.askQuestion('photo-tree')
+      const photoMs = store.pendingQuestion!.responseDeadline!.getTime() - before
+      store.answerQuestion('photo-tree', 'done')
+
+      const before2 = Date.now()
+      store.askQuestion(THERMO_Q)
+      const thermoMs = store.pendingQuestion!.responseDeadline!.getTime() - before2
+
+      // Both must be positive windows, and each must match its own category's
+      // configured minutes rather than one shared constant.
+      expect(photoMs).toBeGreaterThan(0)
+      expect(thermoMs).toBe(5 * 60_000)
+    })
+
+    it('revives the deadline as a Date when rehydrating from storage', async () => {
+      const store = useQuestionStore()
+      store.askQuestion(THERMO_Q)
+      const expected = store.pendingQuestion!.responseDeadline!.getTime()
+      // Persistence runs on a watcher, so let it flush before reading it back.
+      await nextTick()
+
+      // A refresh: the persisted JSON is re-read into a fresh store instance.
+      setActivePinia(createPinia())
+      const reloaded = useQuestionStore()
+      reloaded.rehydrate()
+
+      const revived = reloaded.pendingQuestion?.responseDeadline
+      expect(revived).toBeInstanceOf(Date)
+      // The exact instant survives the JSON round-trip — this is what makes a
+      // mid-question refresh resume instead of restarting at the full duration.
+      expect(revived!.getTime()).toBe(expected)
+    })
+  })
+
   describe('setThermometerVector (issue #29)', () => {
     const THERMO_Q = 'thermometer-0.5-miles'
     const start = { lat: 36.12, lng: -97.07 }

@@ -108,6 +108,19 @@ export interface AskedQuestion {
   askedAt: Date
   /** When the answer was provided (optional, for tracking response time) */
   answeredAt?: Date
+  /**
+   * Absolute instant by which the hider should answer (THERMO-003).
+   *
+   * Set once, by the device that asks, and carried to the other device on the
+   * wire. The countdown used to be anchored to each device's own mount time,
+   * which meant the two clocks drifted apart by the WS round-trip and a refresh
+   * restarted the timer at the full duration. An absolute deadline makes both
+   * devices count down to the same instant and makes a reload resume correctly.
+   *
+   * Optional and backward-compatible: pre-THERMO-003 records omit it, and the
+   * timer falls back to its old mount-anchored behaviour for those.
+   */
+  responseDeadline?: Date
   /** Whether the question was vetoed by the hider */
   vetoed?: boolean
   /** Whether this is a re-ask (costs double cards) */
