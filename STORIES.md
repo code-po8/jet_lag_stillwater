@@ -5225,7 +5225,7 @@ popup vanish, and to enter the answer myself when the hider tells me out of band
 
 ### THERMO-005: Prefilled Rule-Out Shading That Persists and Unions
 
-**Status:** `pending`
+**Status:** `complete`
 **Depends On:** THERMO-004
 
 **Story:** As a seeker, after a thermometer answer I want the Rule out tool
@@ -5235,27 +5235,55 @@ the game.
 
 **Acceptance Criteria:**
 
-- [ ] After a thermometer answer, the Rule out tool is **prefilled** with the
+- [x] After a thermometer answer, the Rule out tool is **prefilled** with the
       submitted start/end points — the seeker picks a side and applies, without
       re-tapping the map
-- [ ] The side choice stays explicit and manual (no automatic shading from the
+- [x] The side choice stays explicit and manual (no automatic shading from the
       answer)
-- [ ] Applied vector shades **persist** across a page refresh / PWA reload,
+- [x] Applied vector shades **persist** across a page refresh / PWA reload,
       following the existing `PersistenceService` pattern used by `questionStore`
-- [ ] Multiple exclusions render as a **union** — an area already excluded stays
+- [x] Multiple exclusions render as a **union** — an area already excluded stays
       excluded when a new exclusion is applied, and overlapping regions do not
       read as darker-than-excluded
-- [ ] Undo and clear still work against the persisted list
-- [ ] Shades remain seeker-local (no wire protocol added; the existing sync seam
+- [x] Undo and clear still work against the persisted list
+- [x] Shades remain seeker-local (no wire protocol added; the existing sync seam
       in `useVectorShades` is left documented and unused)
 
 **Size:** M
 
-**Test Notes:** `useVectorShades.spec.ts` (persist/restore round trip, union
-semantics, undo against restored state), `MapPanel.spec.ts` (prefill from the
-submitted vector, side pick still required), `BaseMap.spec.ts` (overlapping
-half-planes render as a flat union — assert the actual rendered style/geometry,
-not just layer count).
+**Implementation Notes:**
+
+- **Prefill, not auto-shade.** A `Rule out half` prompt appears after a
+  thermometer answer and loads the SUBMITTED start/end points into the existing
+  Rule out tool. The seeker still picks which half the answer eliminates — only
+  they know that, and guessing it would silently corrupt their map. What is
+  removed is the re-tapping of geometry the app already had.
+- **Shades are persisted** via the same `PersistenceService` the stores use, and
+  restored by `rehydrateStores()` alongside them. Persistence is a **direct call
+  after each mutation, not a `watch`**: a watcher fires next tick, so a reload in
+  the same tick as the change would see the previous state and silently lose the
+  newest exclusion.
+- **`rehydrate` advances the id counter** past every restored id. Without that, a
+  shade added after a reload could collide with a restored one — and since the
+  renderer reconciles layers by id, a collision would drop or overwrite the wrong
+  layer, and undo would remove the wrong shade.
+- **`__resetVectorShades` no longer calls `clearShades()`** — that now persists an
+  empty list, which would be indistinguishable from the seeker deliberately
+  clearing their shades and would make the reload path untestable.
+- **The union is rendered via a dedicated map pane.** Shapes are drawn fully
+  opaque and the pane carries the translucency. Per-shape translucency compounds
+  — two overlapping half-planes at 0.4 rendered at 0.64 — so an area excluded
+  twice looked darker than one excluded once, reading as a third, "more
+  excluded" zone that does not exist. Dimming once makes any number of
+  overlapping exclusions read as the single ruled-out region they are.
+- TDD: `useVectorShades.spec.ts` (+9: radius/line restore, all exclusions not
+  just the last, unique ids after reload, undo and removal against restored
+  state, clear persists as empty, empty storage, corrupt storage),
+  `MapPanel.spec.ts` (+7: prompt shown, names the answer, prefilled tool, applies
+  submitted geometry, side still required, hidden when unanswered, hidden for the
+  hider), `BaseMap.spec.ts` (+2: uniform fill opacity across shapes, pane carries
+  the dimming), `rehydrateOnLoad.spec.ts` (+1: restored on app load).
+  Full suite: 77 files / 1864 tests green; 84 offline E2E; 10 multiplayer E2E.
 
 ---
 
@@ -5279,8 +5307,8 @@ not just layer count).
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| 16: Thermometer Question Flow  | 5       | 4        | 1         |
-| **Total**                      | **91**  | **75**   | **16**    |
+| 16: Thermometer Question Flow  | 5       | 5        | 0         |
+| **Total**                      | **91**  | **76**   | **15**    |
 
 ---
 
@@ -5299,11 +5327,11 @@ MAP-000 ─→ MAP-001 ─→ MAP-002 ─┬─→ MAP-003 (needs MULTI-003a) �
                                └─→ MAP-005 (needs MULTI-003a)
 ```
 
-Epic 16 is a strictly sequential chain, independent of the backend track (it
-builds on the already-complete QSYNC + MAP-011 foundations):
+Epic 16 ✅ was a strictly sequential chain, independent of the backend track (it
+built on the already-complete QSYNC + MAP-011 foundations):
 
 ```
-THERMO-001 ─→ THERMO-002 ─→ THERMO-003 ─→ THERMO-004 ─→ THERMO-005
+THERMO-001 ✅ ─→ THERMO-002 ✅ ─→ THERMO-003 ✅ ─→ THERMO-004 ✅ ─→ THERMO-005 ✅
 ```
 
 ```

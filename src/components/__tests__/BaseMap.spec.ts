@@ -7,11 +7,20 @@ import BaseMap from '../BaseMap.vue'
 function fakeLeaflet() {
   // Capture map event handlers (e.g. 'click') so tests can fire a map tap.
   const mapHandlers: Record<string, Array<(e: unknown) => void>> = {}
+  // Panes created via map.createPane (THERMO-005 uses one to dim the whole
+  // vector-shade union at once instead of per-shape).
+  const panes: Record<string, HTMLElement> = {}
   const map = {
     addTo: vi.fn(),
     fitBounds: vi.fn(),
     remove: vi.fn(),
     setView: vi.fn(),
+    createPane: vi.fn((name: string) => {
+      const el = document.createElement('div')
+      panes[name] = el
+      return el
+    }),
+    getPane: vi.fn((name: string) => panes[name]),
     on: vi.fn((type: string, fn: (e: unknown) => void) => {
       ;(mapHandlers[type] ??= []).push(fn)
     }),
@@ -173,6 +182,7 @@ function fakeLeaflet() {
     tempPins,
     domClicks,
     fireMapEvent,
+    panes,
   }
 }
 
@@ -534,9 +544,7 @@ describe('BaseMap (MAP-001)', () => {
       // The arrowhead marker is the one built from the rotated divIcon.
       const arrowIcon = fake.divIcons.find((d) => (d.options.html ?? '').includes('rotate('))
       expect(arrowIcon).toBeDefined()
-      const arrowMarker = fake.pins.find(
-        (p) => (p.opts as { icon?: unknown }).icon === arrowIcon,
-      )
+      const arrowMarker = fake.pins.find((p) => (p.opts as { icon?: unknown }).icon === arrowIcon)
       expect(arrowMarker).toBeDefined()
 
       await rerender({ thermometerVectors: [] })
@@ -768,6 +776,77 @@ describe('BaseMap (MAP-001)', () => {
     })
     await nextTick()
     expect(fake.polygons).toHaveLength(0)
+  })
+
+  // THERMO-005: successive exclusions must read as ONE ruled-out region. With
+  // per-shape translucency, two overlapping half-planes render darker than
+  // either alone, which looks like a third, "more excluded" zone that does not
+  // exist. Every shape carries the same fill opacity so overlaps stay flat, and
+  // the containing pane is what dims the union against the map.
+  it('gives every vector shade the same fill opacity so overlaps do not compound', async () => {
+    render(BaseMap, {
+      props: {
+        leaflet: fake.L as never,
+        vectorShades: [
+          {
+            kind: 'line',
+            id: 'l1',
+            start: { lat: 36.1, lng: -97.1 },
+            end: { lat: 36.2, lng: -97.0 },
+            side: 'away',
+          },
+          {
+            kind: 'line',
+            id: 'l2',
+            start: { lat: 36.15, lng: -97.05 },
+            end: { lat: 36.05, lng: -97.15 },
+            side: 'toward',
+          },
+          {
+            kind: 'radius',
+            id: 'r1',
+            center: { lat: 36.12, lng: -97.07 },
+            radiusM: 800,
+            mode: 'inside',
+          },
+        ],
+      },
+    })
+    await nextTick()
+
+    const fills = [
+      ...fake.polygons.map((p) => (p.opts as { fillOpacity: number }).fillOpacity),
+      ...fake.circles.map((c) => (c.opts as { fillOpacity: number }).fillOpacity),
+    ]
+    expect(fills).toHaveLength(3)
+    // One distinct value — no shape is drawn darker or lighter than its peers.
+    expect(new Set(fills).size).toBe(1)
+    // Fully opaque per-shape: the union is dimmed once, by the pane.
+    expect(fills[0]).toBe(1)
+  })
+
+  it('dims the whole vector-shade union once, via the pane', async () => {
+    render(BaseMap, {
+      props: {
+        leaflet: fake.L as never,
+        vectorShades: [
+          {
+            kind: 'radius',
+            id: 'r1',
+            center: { lat: 36.12, lng: -97.07 },
+            radiusM: 800,
+            mode: 'inside',
+          },
+        ],
+      },
+    })
+    await nextTick()
+
+    // The pane carries the translucency, so N overlapping shapes look like one.
+    const pane = fake.panes['vectorShades']
+    expect(pane).toBeDefined()
+    expect(Number(pane!.style.opacity)).toBeGreaterThan(0)
+    expect(Number(pane!.style.opacity)).toBeLessThan(1)
   })
 
   it('removes a vector shade shape when the shade is gone (undo/clear)', async () => {

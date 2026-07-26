@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { rehydrateStores } from '../rehydrate'
+import { useVectorShades, __resetVectorShades } from '@/composables/useVectorShades'
 import { useCardStore } from '../cardStore'
 import { useGameStore, GamePhase } from '../gameStore'
 import { useQuestionStore } from '../questionStore'
@@ -149,5 +150,21 @@ describe('rehydrateStores (issue #44)', () => {
 
     expect(useCardStore().hand).toHaveLength(1)
     expect(useQuestionStore().pendingQuestion?.questionId).toBe('radar-0.5-miles')
+  })
+
+  // THERMO-005: vector shades are not a Pinia store but they ARE persisted, and
+  // they are restored by the same app-load call so a reload can't silently undo
+  // exclusions that cost the seeker real cards to deduce.
+  it('restores the seeker vector shades after a reload', async () => {
+    const shades = useVectorShades()
+    shades.addRadiusShade({ lat: 36.12, lng: -97.07 }, 800, 'inside')
+    shades.addLineShade({ lat: 36.12, lng: -97.07 }, { lat: 36.13, lng: -97.06 }, 'away')
+
+    // A refresh: fresh Pinia, fresh singleton, one rehydrateStores() call.
+    setActivePinia(createPinia())
+    __resetVectorShades()
+    rehydrateStores()
+
+    expect(useVectorShades().shades.value).toHaveLength(2)
   })
 })

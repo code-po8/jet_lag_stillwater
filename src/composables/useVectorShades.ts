@@ -6,15 +6,22 @@
  * of MAP-005 (`useShading`). Both models coexist: geohash freehand/auto-shade
  * stays as-is; these vector shades render on top as `L.circle` / `L.polygon`.
  *
- * Scope: **local to the drawing seeker** for now. There is no wire protocol for
- * vector shades yet, so they are not shared across devices or persisted. The
- * store is deliberately shaped so a future sync layer can drop in the same way
- * MAP-005's `ruledout` union does — see the "sync seam" note below.
+ * Scope: **local to the drawing seeker**. There is no wire protocol for vector
+ * shades, so they are not shared across devices. The store is deliberately
+ * shaped so a future sync layer can drop in the same way MAP-005's `ruledout`
+ * union does — see the "sync seam" note below.
+ *
+ * They ARE persisted (THERMO-005). An exclusion the seeker deduced is meant to
+ * hold for the rest of the game, which a PWA reload used to silently undo —
+ * losing deductions that cost real cards to obtain.
  *
  * App-singleton (mirrors `useSync`): one shared list per device so the tool UI
  * (MapPanel) and the renderer (BaseMap, via a prop) observe the same shades.
  */
 import { ref, type Ref } from 'vue'
+import { createPersistenceService } from '@/services/persistence'
+
+const STORAGE_KEY = 'vectorShades'
 
 export interface LatLng {
   lat: number
@@ -68,14 +75,52 @@ export interface VectorShadesApi {
   removeShade(id: string): void
   /** Remove all shades. */
   clearShades(): void
+  /** Restore persisted shades (THERMO-005). Call once on app load. */
+  rehydrate(): void
 }
 
 function createVectorShades(): VectorShadesApi {
+  const persistenceService = createPersistenceService()
   const shades = ref<VectorShade[]>([])
+
+  /**
+   * Restore persisted shades (THERMO-005).
+   *
+   * Also advances the id counter past every restored id, so a shade added after
+   * a reload cannot collide with a restored one — colliding ids would make the
+   * renderer's id-keyed reconciliation drop or overwrite the wrong layer, and
+   * undo remove the wrong shade.
+   */
+  function rehydrate(): void {
+    try {
+      const persisted = persistenceService.load<VectorShade[]>(STORAGE_KEY)
+      if (!Array.isArray(persisted)) return
+      shades.value = persisted
+      for (const s of persisted) {
+        const n = Number(String(s.id).split('-').pop())
+        if (Number.isFinite(n) && n > idCounter) idCounter = n
+      }
+    } catch {
+      // Corrupted storage: keep the empty default rather than breaking the map.
+    }
+  }
+
+  /**
+   * Persist immediately after a mutation.
+   *
+   * Deliberately a direct call rather than a `watch`: a watcher fires on the
+   * next tick, so a reload (or a test) that reads storage in the same tick as
+   * the change would see the PREVIOUS state and silently lose the newest
+   * exclusion.
+   */
+  function persist(): void {
+    persistenceService.save(STORAGE_KEY, shades.value)
+  }
 
   function addRadiusShade(center: LatLng, radiusM: number, mode: RadiusMode): string {
     const id = nextId('radius')
     shades.value = [...shades.value, { kind: 'radius', id, center, radiusM, mode }]
+    persist()
     // Sync seam: a future MAP-01x could broadcast this shade here (e.g.
     // `sync.addVectorShade(...)`) and let an inbound handler union it into
     // `shades`, exactly as MAP-005 does with `ruledout`. Kept local for now.
@@ -85,18 +130,21 @@ function createVectorShades(): VectorShadesApi {
   function addLineShade(start: LatLng, end: LatLng, side: LineShade['side']): string {
     const id = nextId('line')
     shades.value = [...shades.value, { kind: 'line', id, start, end, side }]
+    persist()
     return id
   }
 
   function removeShade(id: string): void {
     shades.value = shades.value.filter((s) => s.id !== id)
+    persist()
   }
 
   function clearShades(): void {
     shades.value = []
+    persist()
   }
 
-  return { shades, addRadiusShade, addLineShade, removeShade, clearShades }
+  return { shades, addRadiusShade, addLineShade, removeShade, clearShades, rehydrate }
 }
 
 // App-wide singleton — the tool UI and the map renderer share one list.
@@ -107,9 +155,15 @@ export function useVectorShades(): VectorShadesApi {
   return singleton
 }
 
-/** Test/teardown helper to reset the singleton (mirrors `__resetSyncSession`). */
+/**
+ * Test/teardown helper to reset the singleton (mirrors `__resetSyncSession`).
+ *
+ * Drops the in-memory instance WITHOUT touching storage — `clearShades()` would
+ * persist an empty list, so using it here would make this indistinguishable from
+ * the seeker deliberately clearing their shades, and no test could exercise the
+ * reload path. Tests that want a clean slate call `localStorage.clear()` too.
+ */
 export function __resetVectorShades(): void {
-  singleton?.clearShades()
   singleton = null
   idCounter = 0
 }

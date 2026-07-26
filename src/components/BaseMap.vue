@@ -835,11 +835,21 @@ watch(
 )
 
 // ── Vector shades (MAP-010/011): smooth circle / half-plane regions ──
+//
+// Every shape is drawn FULLY OPAQUE and the containing pane carries the
+// translucency (THERMO-005). Per-shape translucency compounds: two overlapping
+// half-planes at 0.4 render at 0.64, so an area excluded twice looked darker
+// than one excluded once — reading as a third, "more excluded" zone that does
+// not exist. Dimming the pane once makes any number of overlapping exclusions
+// read as a single ruled-out region, which is what a union of exclusions IS.
+const VECTOR_SHADE_PANE = 'vectorShades'
+const VECTOR_SHADE_OPACITY = 0.4
 const VECTOR_SHADE_STYLE = {
   color: '#64748b',
   weight: 1,
   fillColor: '#475569',
-  fillOpacity: 0.4,
+  fillOpacity: 1,
+  pane: VECTOR_SHADE_PANE,
 }
 // A generous span (deg) for the "outside" mask and (later) half-planes — large
 // enough to cover the whole playable area at Stillwater's scale.
@@ -882,6 +892,10 @@ function drawVectorShades() {
   if (!map) return
   const leaflet = props.leaflet ?? L
   if (!vectorShadeLayer) {
+    // Own pane so the union is dimmed once (see VECTOR_SHADE_STYLE above).
+    // `createPane` is idempotent in Leaflet, but guard anyway for re-entry.
+    const pane = map.getPane(VECTOR_SHADE_PANE) ?? map.createPane(VECTOR_SHADE_PANE)
+    if (pane) pane.style.opacity = String(VECTOR_SHADE_OPACITY)
     vectorShadeLayer = leaflet.layerGroup()
     vectorShadeLayer.addTo(map)
   }

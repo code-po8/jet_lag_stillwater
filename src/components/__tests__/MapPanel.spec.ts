@@ -821,6 +821,114 @@ describe('MapPanel (MAP-004)', () => {
     expect(screen.queryByTestId('thermo-panel')).not.toBeInTheDocument()
   })
 
+  // THERMO-005: after a thermometer answer the seeker rules out one half of the
+  // map. The geometry is already known — they submitted it with the question —
+  // so making them re-tap both pins in a separate tool was pure re-entry. The
+  // side choice stays explicit and manual: only the seeker knows which half the
+  // answer eliminates, and guessing it wrong would silently corrupt the map.
+  describe('prefilled rule-out after a thermometer answer (THERMO-005)', () => {
+    const START = { lat: 36.12, lng: -97.07 }
+    const END = { lat: 36.1272408, lng: -97.07 }
+
+    function seekerWithAnsweredThermo(answer = 'Hotter') {
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      const questions = useQuestionStore()
+      questions.askQuestion('thermometer-0.5-miles', undefined, { start: START, end: END })
+      questions.answerQuestion('thermometer-0.5-miles', answer)
+      return questions
+    }
+
+    it('offers to rule out from the answered question', async () => {
+      seekerWithAnsweredThermo()
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-ruleout-prompt')).toBeInTheDocument()
+    })
+
+    it('names the answer so the seeker knows which half to exclude', async () => {
+      seekerWithAnsweredThermo('Colder')
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-ruleout-prompt')).toHaveTextContent(/colder/i)
+    })
+
+    it('opens the rule-out tool prefilled with the submitted points', async () => {
+      seekerWithAnsweredThermo()
+      render(MapPanel)
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('thermo-ruleout-btn'))
+      await nextTick()
+
+      // The line panel is open and ready to apply — no re-tapping required.
+      expect(screen.getByTestId('line-panel')).toBeInTheDocument()
+      expect(screen.getByTestId('line-apply-btn')).toBeEnabled()
+    })
+
+    it('applies a shade using the submitted geometry, not re-tapped pins', async () => {
+      seekerWithAnsweredThermo()
+      const shades = useVectorShades()
+      render(MapPanel)
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('thermo-ruleout-btn'))
+      await nextTick()
+      await fireEvent.click(screen.getByTestId('line-apply-btn'))
+      await nextTick()
+
+      expect(shades.shades.value).toHaveLength(1)
+      expect(shades.shades.value[0]).toMatchObject({
+        kind: 'line',
+        start: START,
+        end: END,
+      })
+    })
+
+    it('still requires the seeker to pick the side', async () => {
+      seekerWithAnsweredThermo()
+      const shades = useVectorShades()
+      render(MapPanel)
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('thermo-ruleout-btn'))
+      await nextTick()
+      // Choose the half the seeker judges excluded, then apply.
+      await fireEvent.click(screen.getByTestId('line-side-toward'))
+      await fireEvent.click(screen.getByTestId('line-apply-btn'))
+      await nextTick()
+
+      expect((shades.shades.value[0] as { side: string }).side).toBe('toward')
+    })
+
+    it('does not offer a rule-out for an unanswered thermometer', async () => {
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      const questions = useQuestionStore()
+      questions.askQuestion('thermometer-0.5-miles', undefined, { start: START, end: END })
+
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.queryByTestId('thermo-ruleout-prompt')).not.toBeInTheDocument()
+    })
+
+    it('does not offer a rule-out to the hider', async () => {
+      const sync = useSync()
+      sync.self.value = { id: 'h1', name: 'Hank', role: 'hider', isHost: true, connected: true }
+      const questions = useQuestionStore()
+      questions.askQuestion('thermometer-0.5-miles', undefined, { start: START, end: END })
+      questions.answerQuestion('thermometer-0.5-miles', 'Hotter')
+
+      render(MapPanel)
+      await nextTick()
+
+      expect(screen.queryByTestId('thermo-ruleout-prompt')).not.toBeInTheDocument()
+    })
+  })
+
   // ── Radius shader (MAP-010) ──
 
   function asSeeker() {

@@ -166,6 +166,38 @@ const canApplyLine = computed(
   () => lineActive.value && lineStart.value !== null && lineEnd.value !== null,
 )
 
+// ── Rule-out prefill (THERMO-005) ────────────────────────────────────────────
+// After a thermometer answer the seeker rules out one half of the map. The
+// geometry is already known — they submitted it with the question — so making
+// them re-tap both pins in the Rule out tool was pure re-entry. The SIDE choice
+// stays explicit: only the seeker knows which half the answer eliminates, and
+// guessing it for them would silently corrupt their map.
+
+/** The most recent answered thermometer question that carries a vector. */
+const answeredThermometer = computed(() => {
+  if (!isSeeker.value) return null
+  const asked = questionStore.askedQuestions
+  for (let i = asked.length - 1; i >= 0; i--) {
+    const q = asked[i]!
+    if (q.categoryId !== QuestionCategoryId.Thermometer) continue
+    if (!q.thermometerVector || !q.answer) continue
+    return q
+  }
+  return null
+})
+
+/** Load the answered question's submitted points into the Rule out tool. */
+function ruleOutFromThermometer() {
+  const q = answeredThermometer.value
+  if (!q?.thermometerVector) return
+  freehandActive.value = false
+  radiusActive.value = false
+  thermoActive.value = false
+  lineActive.value = true
+  lineStart.value = { ...q.thermometerVector.start }
+  lineEnd.value = { ...q.thermometerVector.end }
+}
+
 /** Commit the chosen half-plane as a vector shade. */
 function applyLine() {
   if (!lineStart.value || !lineEnd.value) return
@@ -840,6 +872,34 @@ function pickStopFromMap(stop: BusStop) {
     <!-- Thermometer send-vector panel (issue #29). Shown to the seeker while a
          thermometer question is pending: place start + end pins and send the
          travel vector to the hider. -->
+    <!--
+      Rule-out prefill (THERMO-005): the answered question already carries the
+      points, so offer to load them rather than making the seeker re-tap.
+    -->
+    <div
+      v-if="answeredThermometer && !lineActive"
+      class="radius-panel"
+      data-testid="thermo-ruleout-prompt"
+      role="group"
+      aria-label="Rule out from the thermometer answer"
+    >
+      <p class="radius-panel-hint">
+        Hider answered <strong>{{ answeredThermometer.answer }}</strong
+        >. Rule out the half of the map that eliminates.
+      </p>
+      <div class="radius-actions">
+        <button
+          type="button"
+          class="radius-apply"
+          data-testid="thermo-ruleout-btn"
+          title="Load the submitted points into the Rule out tool"
+          @click="ruleOutFromThermometer"
+        >
+          Rule out half
+        </button>
+      </div>
+    </div>
+
     <div
       v-if="showThermoPanel"
       class="radius-panel"
