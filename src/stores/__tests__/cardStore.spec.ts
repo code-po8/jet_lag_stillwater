@@ -1509,3 +1509,124 @@ describe('cardStore activateCurseManually (PHYS-002)', () => {
     })
   })
 })
+
+/**
+ * Issue #45 (mutation testing): cardStore.ts scored 76.7% with 149 surviving or
+ * uncovered mutants — the largest absolute gap in the state layer, and the store
+ * with no server-side fallback (see #44), so a silent break here costs a player
+ * their hand with nothing to recover from.
+ *
+ * Two clusters are addressed here.
+ *
+ * The type-filter getters were "tested" by assertions that could not fail:
+ *
+ *     const powerups = store.powerupCards
+ *     expect(Array.isArray(powerups)).toBe(true)
+ *
+ * That passes whether the filter returns the right cards, every card, or none —
+ * which is exactly the assertion-free coverage mutation testing exists to find.
+ *
+ * The weighted deck draw was untested for its actual weighting: `roll < count`,
+ * `count <= 0` and `Math.random() * totalRemaining` could all be mutated freely.
+ * Stubbing Math.random makes the selection deterministic and pins the boundaries.
+ */
+describe('card type getters discriminate by type (issue #45)', () => {
+  const CURSE_ID = 'curse-lemon-phylactery'
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+  })
+
+  /** A hand with exactly one card of each type. */
+  function seedOneOfEach() {
+    const store = useCardStore()
+    store.addCardToHand(CardType.TimeBonus, { tier: 1 })
+    store.addCardToHand(CardType.Powerup, { powerupType: PowerupType.Veto })
+    store.addCardToHand(CardType.Curse, { curseId: CURSE_ID })
+    store.addCardToHand(CardType.TimeTrap, {})
+    return store
+  }
+
+  it('returns ONLY time-bonus cards', () => {
+    const store = seedOneOfEach()
+    expect(store.hand).toHaveLength(4)
+    expect(store.timeBonusCards).toHaveLength(1)
+    expect(store.timeBonusCards.every((c) => c.type === CardType.TimeBonus)).toBe(true)
+  })
+
+  it('returns ONLY powerup cards', () => {
+    const store = seedOneOfEach()
+    expect(store.powerupCards).toHaveLength(1)
+    expect(store.powerupCards.every((c) => c.type === CardType.Powerup)).toBe(true)
+  })
+
+  it('returns ONLY curse cards', () => {
+    const store = seedOneOfEach()
+    expect(store.curseCards).toHaveLength(1)
+    expect(store.curseCards.every((c) => c.type === CardType.Curse)).toBe(true)
+  })
+
+  it('returns ONLY time-trap cards', () => {
+    const store = seedOneOfEach()
+    expect(store.timeTrapCards).toHaveLength(1)
+    expect(store.timeTrapCards.every((c) => c.type === CardType.TimeTrap)).toBe(true)
+  })
+
+  it('returns an empty list for a type not in hand', () => {
+    // Pins the filter against a mutant that returns the whole hand: with only
+    // time-bonus cards present, every other getter must be empty.
+    const store = useCardStore()
+    store.addCardToHand(CardType.TimeBonus, { tier: 2 })
+    expect(store.timeBonusCards).toHaveLength(1)
+    expect(store.powerupCards).toEqual([])
+    expect(store.curseCards).toEqual([])
+    expect(store.timeTrapCards).toEqual([])
+  })
+})
+
+describe('weighted deck draw respects composition (issue #45)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('a roll of 0 selects from the FIRST non-empty bucket', () => {
+    // Pins `roll < count` and `count <= 0`: with the roll forced to the bottom
+    // of the range, the card must come from the first bucket that still has
+    // stock. A `<=`/`<` flip or an inverted empty-check changes which bucket
+    // wins.
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    const store = useCardStore()
+    const result = store.drawCards(1)
+    expect(result.success).toBe(true)
+    const card = result.drawnCards?.[0]
+    expect(card).toBeDefined()
+    // The first bucket iterated is the time-bonus tiers.
+    expect(card!.type).toBe(CardType.TimeBonus)
+  })
+
+  it('decrements the drawn card from the remaining deck', () => {
+    // Without this, `currentCount - 1` could be mutated to `+ 1` and the deck
+    // would never deplete — the kind of bug that only shows up mid-game.
+    const store = useCardStore()
+    const before = store.deckSize
+    store.drawCards(1)
+    expect(store.deckSize).toBe(before - 1)
+  })
+
+  it('depletes the deck by exactly the number of cards drawn', () => {
+    const store = useCardStore()
+    const before = store.deckSize
+    store.drawCards(5)
+    expect(store.deckSize).toBe(before - 5)
+  })
+
+  it('starts with a full deck', () => {
+    // Anchors deckSize against a mutated initial composition.
+    expect(useCardStore().deckSize).toBe(TOTAL_DECK_SIZE)
+  })
+})

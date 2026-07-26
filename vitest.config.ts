@@ -9,7 +9,18 @@ export default mergeConfig(
       environment: 'jsdom',
       // server/ has its own vitest (Node env, own deps) — don't let the
       // frontend runner pick up its tests. shared/ tests run here fine.
-      exclude: [...configDefaults.exclude, 'e2e/**', 'tests/e2e/**', 'server/**'],
+      // `.stryker-tmp/**` matters: Stryker copies the whole project into a
+      // sandbox there, and a leftover copy makes vitest discover a SECOND set
+      // of every spec (including the Playwright ones, which then fail). An
+      // interrupted mutation run therefore breaks the normal test suite until
+      // the directory is removed.
+      exclude: [
+        ...configDefaults.exclude,
+        'e2e/**',
+        'tests/e2e/**',
+        'server/**',
+        '.stryker-tmp/**',
+      ],
       root: fileURLToPath(new URL('./', import.meta.url)),
       setupFiles: ['./src/test-setup.ts'],
       coverage: {

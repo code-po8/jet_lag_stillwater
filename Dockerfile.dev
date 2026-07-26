@@ -11,9 +11,11 @@ FROM node:22-bookworm-slim
 # Tini for clean signal handling (Ctrl-C stops the dev server cleanly).
 # git is needed by the containerized pre-commit hooks (gitleaks staged scan +
 # lint-staged read the git index). ca-certificates lets the one-time gitleaks
-# binary download (below) verify TLS during the image build.
+# binary download (below) verify TLS during the image build. procps provides
+# `ps`, which Stryker shells out to when reaping its test-runner children —
+# without it the mutation run dies with `spawn ps ENOENT` after the dry run.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends tini git ca-certificates curl \
+  && apt-get install -y --no-install-recommends tini git ca-certificates curl procps \
   && rm -rf /var/lib/apt/lists/*
 
 # The base image ships a non-root `node` user (uid/gid 1000). Run as that user

@@ -66,6 +66,18 @@ services:
     network_mode: "none"
     command: sh -c "npm run type-check && npm run test:unit -- --run"
 
+  # Mutation testing (issue #45). A DIAGNOSTIC, not a gate — deliberately not in
+  # CI. Finds tests that execute code without asserting anything, which is the
+  # failure mode line coverage cannot see (#42/#44 were both fully covered and
+  # never called). Slow: minutes, not seconds. Report → reports/mutation/.
+  #
+  # Scope it while iterating:
+  #   docker compose run --rm mutation npx stryker run --mutate 'src/stores/**/*.ts'
+  mutation:
+    <<: *frontend-base
+    network_mode: "none"
+    command: sh -c "npx stryker run"
+
   # Sentinel: proves the container cannot read host $HOME and has no network.
   # See scripts/sandbox-sentinel.sh. Network isolated like the test-runner.
   sentinel:

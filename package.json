@@ -16,6 +16,7 @@
     "smoke": "scripts/smoke-web.sh && scripts/smoke-api.sh",
     "smoke:web": "scripts/smoke-web.sh",
     "smoke:api": "scripts/smoke-api.sh",
+    "mutation": "stryker run",
     "test:e2e:ui": "playwright test --ui",
     "test:coverage": "vitest run --coverage",
     "build-only": "vite build",
@@ -32,19 +33,22 @@
     "bake:poi:all": "node scripts/bake-stillwater-poi.mjs all"
   },
   "dependencies": {
+    "leaflet": "1.9.4",
     "pinia": "^3.0.4",
     "vue": "^3.5.26",
-    "vue-router": "^4.6.4",
-    "leaflet": "1.9.4"
+    "vue-router": "^4.6.4"
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",
+    "@stryker-mutator/core": "9.6.1",
+    "@stryker-mutator/vitest-runner": "9.6.1",
     "@tailwindcss/vite": "^4.1.18",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/user-event": "^14.6.1",
     "@testing-library/vue": "^8.1.0",
     "@tsconfig/node24": "^24.0.3",
     "@types/jsdom": "^27.0.0",
+    "@types/leaflet": "1.9.16",
     "@types/node": "^24.10.4",
     "@vitejs/plugin-vue": "^6.0.3",
     "@vitest/coverage-v8": "^4.0.16",
@@ -69,8 +73,7 @@
     "vite-plugin-pwa": "^1.2.0",
     "vite-plugin-vue-devtools": "^8.0.5",
     "vitest": "^4.0.16",
-    "vue-tsc": "^3.2.2",
-    "@types/leaflet": "1.9.16"
+    "vue-tsc": "^3.2.2"
   },
   "lint-staged": {
     "*.{js,ts,vue}": [
