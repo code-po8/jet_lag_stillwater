@@ -16,6 +16,7 @@ import { useSync } from '@/composables/useSync'
 import { useGeolocation } from '@/composables/useGeolocation'
 import { useShading } from '@/composables/useShading'
 import { useVectorShades, type LatLng } from '@/composables/useVectorShades'
+import { useThermometerDraft, isSpanOffTarget } from '@/composables/useThermometerDraft'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
 import { useQuestionStore } from '@/stores/questionStore'
 import { getCategoryById, QuestionCategoryId } from '@/types/question'
@@ -54,6 +55,7 @@ const geo = useGeolocation()
 const questionStore = useQuestionStore()
 const { cells: shadedCells, shadeFreehand, autoShadeRadar, unshadeLocal } = useShading()
 const vectorShades = useVectorShades()
+const thermoDraft = useThermometerDraft()
 const questionSync = useQuestionCurseSync()
 
 const isHider = computed(() => sync.role.value === 'hider')
@@ -89,8 +91,8 @@ const pinLabels = computed(() => (lineActive.value || thermoActive.value ? ['S',
 /** BaseMap reports the current temp pin(s); route them to the active tool. */
 function onTempPins(pins: LatLng[]) {
   if (thermoActive.value) {
-    thermoStart.value = pins[0] ?? null
-    thermoEnd.value = pins[1] ?? null
+    // Write both at once — they share one draft object (THERMO-002).
+    thermoDraft.setPoints(pins[0] ?? null, pins[1] ?? null)
   } else if (lineActive.value) {
     lineStart.value = pins[0] ?? null
     lineEnd.value = pins[1] ?? null
@@ -175,14 +177,79 @@ function applyLine() {
 // pins for a pending thermometer question and sends them to the hider. Distinct
 // from the seeker's own line-shading tool (which is a local deduction aid).
 const thermoActive = ref(false)
-const thermoStart = ref<LatLng | null>(null)
-const thermoEnd = ref<LatLng | null>(null)
-
-/** The seeker's pending thermometer question, if any (drives the send panel). */
-const pendingThermometer = computed(() => {
-  const p = questionStore.pendingQuestion
-  return isSeeker.value && p?.categoryId === QuestionCategoryId.Thermometer ? p : null
+// Backed by the shared draft (THERMO-002) rather than local refs: this component
+// is v-if-unmounted on every tab switch, and the seeker is expected to hop back
+// to the Questions tab to submit. Local refs would lose the placed points.
+const thermoStart = computed({
+  get: () => thermoDraft.start.value,
+  set: (v: LatLng | null) => thermoDraft.setPoints(v, thermoDraft.end.value),
 })
+const thermoEnd = computed({
+  get: () => thermoDraft.end.value,
+  set: (v: LatLng | null) => thermoDraft.setPoints(thermoDraft.start.value, v),
+})
+
+/**
+ * The thermometer question awaiting a travel vector, if any (drives the send
+ * panel).
+ *
+ * THERMO-002: this deliberately covers an ALREADY-ANSWERED question as well as a
+ * pending one. The hider can answer before the seeker finishes placing pins, and
+ * `questionStore.setThermometerVector` supports stamping either — but this used
+ * to require the question still be pending, so `GamePlayView`'s prompt (which
+ * nags about the latest answered vector-less thermometer) sent the seeker to a
+ * map with no panel on it. Mirrors that prompt's selection exactly: the pending
+ * question first, else the LATEST answered thermometer still missing a vector.
+ */
+const pendingThermometer = computed(() => {
+  if (!isSeeker.value) return null
+  const p = questionStore.pendingQuestion
+  if (p?.categoryId === QuestionCategoryId.Thermometer) {
+    return p.thermometerVector ? null : p
+  }
+  const asked = questionStore.askedQuestions
+  for (let i = asked.length - 1; i >= 0; i--) {
+    const q = asked[i]!
+    if (q.categoryId !== QuestionCategoryId.Thermometer) continue
+    return q.thermometerVector ? null : q
+  }
+  return null
+})
+
+/**
+ * A thermometer question the seeker has confirmed in the ask modal but which has
+ * NOT been asked yet (THERMO-002) — it is waiting on its travel points. Lives in
+ * the shared draft so the Questions tab can submit it too.
+ */
+const stagedThermometer = computed(() => thermoDraft.questionId.value)
+
+/** The question id the thermo panel is currently working on, staged or asked. */
+const thermoQuestionId = computed(
+  () => stagedThermometer.value ?? pendingThermometer.value?.questionId ?? null,
+)
+
+/** Whether to show the thermo panel at all. */
+const showThermoPanel = computed(() => isSeeker.value && thermoQuestionId.value !== null)
+
+/** True while the panel is working on a question that has not been asked yet. */
+const isStagedThermometer = computed(
+  () => stagedThermometer.value !== null && stagedThermometer.value === thermoQuestionId.value,
+)
+
+/** The target travel distance (metres) for the question awaiting a vector. */
+const thermoTargetMeters = computed(() => {
+  const id = thermoQuestionId.value
+  if (!id) return null
+  return questionStore.getQuestionById(id)?.travelDistanceMeters ?? null
+})
+
+/** How far apart the placed pins actually are, once both are down. */
+const thermoMeasuredMeters = computed(() => thermoDraft.spanMeters.value)
+
+/** Advisory only — sending is never blocked (see `isSpanOffTarget`). */
+const thermoDistanceOff = computed(() =>
+  isSpanOffTarget(thermoMeasuredMeters.value, thermoTargetMeters.value),
+)
 
 function toggleThermoTool() {
   thermoActive.value = !thermoActive.value
@@ -197,7 +264,7 @@ function toggleThermoTool() {
 }
 
 const canSendThermo = computed(
-  () => !!pendingThermometer.value && thermoStart.value !== null && thermoEnd.value !== null,
+  () => thermoQuestionId.value !== null && thermoStart.value !== null && thermoEnd.value !== null,
 )
 
 /**
@@ -214,7 +281,14 @@ watch(
   () => props.autoPlaceVector,
   (questionId) => {
     if (!questionId) return
-    if (pendingThermometer.value?.questionId !== questionId) return
+    // The question may be STAGED (confirmed in the modal but not yet asked —
+    // THERMO-002) or already asked (a re-ask, or one still awaiting its vector).
+    // Only the former needs staging; either way we arm the tool.
+    if (pendingThermometer.value?.questionId !== questionId) {
+      const q = questionStore.getQuestionById(questionId)
+      if (q?.categoryId !== QuestionCategoryId.Thermometer) return
+      thermoDraft.stage(questionId)
+    }
     freehandActive.value = false
     radiusActive.value = false
     lineActive.value = false
@@ -224,18 +298,40 @@ watch(
   { immediate: true },
 )
 
-/** Send the placed start→end vector to the hider (broadcasts question.vector). */
+/**
+ * Submit the placed start→end points.
+ *
+ * For a STAGED question (THERMO-002) this asks the question with the vector
+ * attached, so the hider's first sight of it already carries the travel arrow.
+ * For a question that was already asked — a re-ask, or one the hider answered
+ * before the seeker finished placing pins — this stamps the vector on it as
+ * before (broadcasts `question.vector`).
+ */
 function sendThermometerVector() {
-  const q = pendingThermometer.value
-  if (!q || !thermoStart.value || !thermoEnd.value) return
-  questionSync.setThermometerVector(
-    q.questionId,
-    { lat: thermoStart.value.lat, lng: thermoStart.value.lng },
-    { lat: thermoEnd.value.lat, lng: thermoEnd.value.lng },
-  )
-  thermoStart.value = null
-  thermoEnd.value = null
+  const id = thermoQuestionId.value
+  if (!id || !thermoStart.value || !thermoEnd.value) return
+  const start = { lat: thermoStart.value.lat, lng: thermoStart.value.lng }
+  const end = { lat: thermoEnd.value.lat, lng: thermoEnd.value.lng }
+
+  if (stagedThermometer.value === id) {
+    const res = questionSync.askQuestion(id, { start, end })
+    // A rejected ask (e.g. something else went pending in the meantime) keeps
+    // the staged question and the placed pins so the seeker can retry.
+    if (!res.success) return
+  } else {
+    questionSync.setThermometerVector(id, start, end)
+  }
+
+  thermoDraft.discard()
   thermoActive.value = false
+  baseMap.value?.clearTempPins()
+}
+
+/** Abandon a staged thermometer question without asking it (THERMO-002). */
+function cancelStagedThermometer() {
+  thermoDraft.discard()
+  thermoActive.value = false
+  baseMap.value?.clearTempPins()
 }
 
 /**
@@ -244,8 +340,9 @@ function sendThermometerVector() {
  * tap drops a new pin immediately.
  */
 function clearThermoPins() {
-  thermoStart.value = null
-  thermoEnd.value = null
+  // Points only — the staged question survives so the seeker can re-place
+  // without re-selecting the question (that's what Cancel is for).
+  thermoDraft.clearPoints()
   baseMap.value?.clearTempPins()
 }
 
@@ -738,7 +835,7 @@ function pickStopFromMap(stop: BusStop) {
          thermometer question is pending: place start + end pins and send the
          travel vector to the hider. -->
     <div
-      v-if="pendingThermometer"
+      v-if="showThermoPanel"
       class="radius-panel"
       data-testid="thermo-panel"
       role="group"
@@ -752,8 +849,31 @@ function pickStopFromMap(stop: BusStop) {
               ? 'Tap the map to place your START pin (where you began).'
               : !thermoEnd
                 ? 'Tap the map to place your END pin (where you traveled to).'
-                : 'Both pins placed — drag to adjust, Clear to redo, or send.'
+                : isStagedThermometer
+                  ? 'Both pins placed — drag to adjust, then ask the question.'
+                  : 'Both pins placed — drag to adjust, Clear to redo, or send.'
         }}
+      </p>
+
+      <!--
+        Distance feedback (THERMO-002): the question names a travel distance, so
+        show the target and what the seeker has actually placed. The warning is
+        advisory only — "Send to hider" stays enabled either way.
+      -->
+      <p v-if="thermoTargetMeters !== null" class="thermo-distance">
+        <span data-testid="thermo-target">Target: {{ formatMiles(thermoTargetMeters) }}</span>
+        <span v-if="thermoMeasuredMeters !== null" data-testid="thermo-measured">
+          · Placed: {{ formatMiles(thermoMeasuredMeters) }}
+        </span>
+      </p>
+      <p
+        v-if="thermoDistanceOff"
+        class="thermo-distance-warning"
+        data-testid="thermo-distance-warning"
+        role="status"
+      >
+        ⚠️ That's not close to the {{ formatMiles(thermoTargetMeters!) }} this question asks for.
+        You can still send it.
       </p>
       <div class="radius-actions">
         <button
@@ -778,14 +898,28 @@ function pickStopFromMap(stop: BusStop) {
           Clear
         </button>
         <button
+          v-if="isStagedThermometer"
+          type="button"
+          class="radius-clear"
+          data-testid="thermo-cancel-btn"
+          title="Abandon this question without asking it"
+          @click="cancelStagedThermometer"
+        >
+          Cancel
+        </button>
+        <button
           type="button"
           class="radius-apply"
           data-testid="thermo-send-btn"
           :disabled="!canSendThermo"
-          title="Send the travel vector to the hider"
+          :title="
+            isStagedThermometer
+              ? 'Ask the question with these points'
+              : 'Send the travel vector to the hider'
+          "
           @click="sendThermometerVector"
         >
-          Send to hider
+          {{ isStagedThermometer ? 'Ask question' : 'Send to hider' }}
         </button>
       </div>
     </div>
@@ -898,6 +1032,20 @@ function pickStopFromMap(stop: BusStop) {
   font-size: 0.72rem;
   line-height: 1.35;
   color: var(--color-ui-text-secondary, #94a3b8);
+}
+/* Thermometer distance feedback (THERMO-002). */
+.thermo-distance {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--color-ui-text-primary, #f8fafc);
+  font-variant-numeric: tabular-nums;
+}
+.thermo-distance-warning {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #fbbf24;
 }
 .radius-field {
   display: flex;

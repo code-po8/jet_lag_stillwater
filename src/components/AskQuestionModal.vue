@@ -155,6 +155,22 @@ function handleCancel() {
 function handleAsk() {
   if (!props.question || !category.value) return
 
+  // THERMO-002: a thermometer question is incomplete without its travel vector,
+  // so confirming here does NOT ask it. Stage it instead and route the seeker to
+  // the map; the question is asked (with the points attached) when they submit
+  // there. This is what stops the hider being alerted to a thermometer question
+  // that has no points on it and therefore cannot be answered.
+  //
+  // A re-ask is excluded: the question is already in the asked list and the
+  // seeker is paying double for a repeat, so it follows the normal ask path.
+  if (props.question.categoryId === QuestionCategoryId.Thermometer && !props.isReask) {
+    emit('placeVector', {
+      questionId: props.question.id,
+      travelDistanceMeters: props.question.travelDistanceMeters,
+    })
+    return
+  }
+
   // Use reaskQuestion for re-asks, askQuestion for normal asks. Routed through
   // the sync bridge so the ask broadcasts to the room (QSYNC-004).
   const result = props.isReask
@@ -178,8 +194,8 @@ function handleAsk() {
       cardsDraw: result.cardsDraw!,
       cardsKeep: result.cardsKeep!,
     })
-    // Hand the seeker straight to the map with the placement tool armed
-    // (THERMO-001) instead of relying on them to act on the text hint above.
+    // A thermometer RE-ask still needs its points set (the normal ask path above
+    // stages them before asking, but a re-ask goes straight through).
     if (props.question.categoryId === QuestionCategoryId.Thermometer) {
       emit('placeVector', {
         questionId: props.question.id,

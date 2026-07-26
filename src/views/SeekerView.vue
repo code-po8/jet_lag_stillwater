@@ -4,6 +4,9 @@ import { useGameStore, GamePhase } from '@/stores/gameStore'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useCardStore, type CardInstance } from '@/stores/cardStore'
 import { useNotifications } from '@/composables/useNotifications'
+import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
+import { useThermometerDraft, isSpanOffTarget } from '@/composables/useThermometerDraft'
+import { formatMiles } from '@/utils/distanceUnits'
 import QuestionMenu from '@/components/QuestionMenu.vue'
 import AskQuestionModal from '@/components/AskQuestionModal.vue'
 import HidingPeriodTimer from '@/components/HidingPeriodTimer.vue'
@@ -38,6 +41,10 @@ const gameStore = useGameStore()
 const questionStore = useQuestionStore()
 const cardStore = useCardStore()
 const notifications = useNotifications()
+// Route the staged-question ask through the sync bridge so it broadcasts, same
+// as the modal does (QSYNC-004).
+const questionSync = useQuestionCurseSync()
+const thermoDraft = useThermometerDraft()
 
 // Local state
 const selectedQuestion = ref<Question | null>(null)
@@ -117,7 +124,47 @@ function handleQuestionAsked() {
 function handlePlaceVector({ questionId }: { questionId: string }) {
   selectedQuestion.value = null
   isReaskMode.value = false
+  // Stage it so this tab can submit it too (THERMO-002) — the seeker may place
+  // points on the map and navigate back here rather than sending from there.
+  thermoDraft.stage(questionId)
   emit('placeVector', { questionId })
+}
+
+// ── Staged thermometer question (THERMO-002) ─────────────────────────────────
+// The draft is an app-singleton, so the points placed on the Map tab are still
+// here after that component unmounts on the tab switch back.
+
+const thermoDraftQuestion = computed(() => {
+  const id = thermoDraft.questionId.value
+  return id ? (questionStore.getQuestionById(id) ?? null) : null
+})
+
+const thermoDraftTargetMeters = computed(
+  () => thermoDraftQuestion.value?.travelDistanceMeters ?? null,
+)
+
+const thermoDraftSpanMeters = computed(() => thermoDraft.spanMeters.value)
+
+const thermoDraftOffTarget = computed(() =>
+  isSpanOffTarget(thermoDraftSpanMeters.value, thermoDraftTargetMeters.value),
+)
+
+/** Ask the staged question with its placed points attached. */
+function submitThermoDraft() {
+  const id = thermoDraft.questionId.value
+  const start = thermoDraft.start.value
+  const end = thermoDraft.end.value
+  if (!id || !start || !end) return
+
+  const res = questionSync.askQuestion(id, { start, end })
+  // A rejected ask (something else went pending meanwhile) keeps the draft so
+  // the seeker can retry rather than silently losing their placed points.
+  if (res.success) thermoDraft.discard()
+}
+
+/** Abandon the staged question without asking it. */
+function cancelThermoDraft() {
+  thermoDraft.discard()
 }
 
 /**
@@ -321,6 +368,60 @@ function handleCurseActivationCancel() {
       class="seeker-curses-section"
     >
       <CurseDisplay :game-size="gameSize" @curse-cleared="handleCurseCleared" />
+    </section>
+
+    <!--
+      Staged thermometer question (THERMO-002). The seeker selected a thermometer
+      question and is placing its travel points on the Map tab; this is the other
+      submit surface, so coming back here to send it works as well as sending
+      from the map.
+    -->
+    <section
+      v-if="thermoDraftQuestion"
+      data-testid="thermo-draft-panel"
+      class="thermo-draft-panel"
+      role="group"
+      aria-label="Thermometer question awaiting travel points"
+    >
+      <p class="thermo-draft-title">🌡️ {{ thermoDraftQuestion.text }}</p>
+      <p class="thermo-draft-line">
+        <span v-if="thermoDraftTargetMeters !== null">
+          Target: {{ formatMiles(thermoDraftTargetMeters) }}
+        </span>
+        <span v-if="thermoDraftSpanMeters !== null" data-testid="thermo-draft-measured">
+          · Placed: {{ formatMiles(thermoDraftSpanMeters) }}
+        </span>
+      </p>
+      <p v-if="!thermoDraft.isComplete.value" class="thermo-draft-hint">
+        Place your start and end points on the Map tab, then submit here.
+      </p>
+      <p
+        v-if="thermoDraftOffTarget"
+        class="thermo-draft-warning"
+        data-testid="thermo-draft-warning"
+      >
+        ⚠️ That's not close to the {{ formatMiles(thermoDraftTargetMeters!) }} this question asks
+        for. You can still send it.
+      </p>
+      <div class="thermo-draft-actions">
+        <button
+          type="button"
+          class="thermo-draft-cancel"
+          data-testid="thermo-draft-cancel"
+          @click="cancelThermoDraft"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="thermo-draft-submit"
+          data-testid="thermo-draft-submit"
+          :disabled="!thermoDraft.isComplete.value"
+          @click="submitThermoDraft"
+        >
+          Ask question
+        </button>
+      </div>
     </section>
 
     <!-- Questions Section -->
@@ -547,6 +648,63 @@ function handleCurseActivationCancel() {
 .seeker-curses-section {
   max-height: 16rem;
   overflow: hidden;
+}
+
+/* Staged thermometer question (THERMO-002) */
+.thermo-draft-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0.75rem;
+  padding: 12px;
+  border: 1px solid #f59e0b;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1);
+}
+.thermo-draft-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.thermo-draft-line {
+  margin: 0;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.thermo-draft-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+.thermo-draft-warning {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #b45309;
+}
+.thermo-draft-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.thermo-draft-cancel,
+.thermo-draft-submit {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.thermo-draft-cancel {
+  border: 1px solid #d1d5db;
+  background: #fff;
+}
+.thermo-draft-submit {
+  border: none;
+  background: #2563eb;
+  color: #fff;
+}
+.thermo-draft-submit:disabled {
+  opacity: 0.5;
 }
 
 /* Questions section */

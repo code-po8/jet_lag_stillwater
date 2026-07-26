@@ -5013,7 +5013,7 @@ don't have to hunt for the tool.
 
 ### THERMO-002: Place, Adjust, and Submit the Vector as Part of the Question
 
-**Status:** `pending`
+**Status:** `complete`
 **Depends On:** THERMO-001
 
 **Story:** As a seeker, I want to place and adjust my start and end points and
@@ -5022,29 +5022,73 @@ thermometer question that has no points on it.
 
 **Acceptance Criteria:**
 
-- [ ] The seeker places start and end points, drags either to adjust, and can
+- [x] The seeker places start and end points, drags either to adjust, and can
       reset them before submitting (existing behaviour — keep it working)
-- [ ] The panel shows the **live distance** between the placed points against the
+- [x] The panel shows the **live distance** between the placed points against the
       question's target distance
-- [ ] A distance outside tolerance shows a clear warning but **does not** disable
+- [x] A distance outside tolerance shows a clear warning but **does not** disable
       submit (warn-but-allow)
-- [ ] Submitting sends the question and its vector together, so the hider's first
+- [x] Submitting sends the question and its vector together, so the hider's first
       notification of the question already carries the start/end points
-- [ ] The map panel remains available for a thermometer question that has been
+- [x] The map panel remains available for a thermometer question that has been
       answered but never got a vector, resolving the contradiction between
       `thermometerAwaitingLine` and `pendingThermometer` — the "Open map" prompt
       never leads to an empty map
-- [ ] Cancelling before submit leaves no question asked and no vector sent
+- [x] Cancelling before submit leaves no question asked and no vector sent
+- [x] The seeker can submit from **either** the map or the Questions tab, reached
+      by normal tab navigation — points placed on the map survive the tab switch
 
 **Size:** L
 
-**Test Notes:** `MapPanel.spec.ts` (live distance readout, in/out of tolerance
-warning, submit stays enabled when out of tolerance, panel renders for an answered
-vector-less thermometer), `questionStore.spec.ts` (ask-with-vector path),
-`useQuestionCurseSync.spec.ts` (the hider's inbound event carries the vector),
-`GamePlaySeekerThermoPrompt.spec.ts` (prompt → map → panel present, no dead end).
-Assert real coordinates and distances quantitatively — the suite is
-mutation-scored and presence-only assertions do not survive.
+**Implementation Notes:**
+
+- **The flow is now select → place → submit.** Confirming a thermometer question
+  in `AskQuestionModal` no longer asks it; it **stages** the question and routes
+  to the map. The question is asked only when the points are submitted, with the
+  vector attached — which is what stops the hider being alerted to a thermometer
+  question they have no way to answer. A **re-ask** is excluded and still goes
+  straight through (the question is already in the asked list).
+- **`questionStore.askQuestion` gained a third `thermometerVector` argument**, so
+  the ask and the vector are applied atomically — a rejected ask stamps neither.
+- **On the wire this is still two existing events**, `question.asked` then
+  `question.vector`, emitted in the same turn by the sync bridge. No new message
+  shape, so the server's replay list and the hider's inbound handling are
+  unchanged. **Order is load-bearing**: a vector naming a question the remote
+  store hasn't created yet is dropped.
+- **New app-singleton `useThermometerDraft`** holds the staged question and its
+  points. This cannot live in `MapPanel`: that component is `v-if`-unmounted on
+  every tab switch, so the points would be lost the moment the seeker navigated
+  back to the Questions tab to submit. Deliberately **not persisted** — a draft
+  is a few seconds of in-flight intent, and a half-placed vector restored after a
+  refresh would confuse more than an empty map. Once submitted the vector lives
+  on the question, which IS persisted.
+- **Two submit surfaces, one draft.** `MapPanel` gets "Ask question"/"Cancel" on
+  the thermo panel; `SeekerView` gets a matching staged-question panel with the
+  same target/placed distances, the same warning, and the same submit. The
+  tolerance logic is shared as pure helpers (`draftSpanMeters`, `isSpanOffTarget`,
+  `THERMO_DISTANCE_TOLERANCE = 0.25`) so the two cannot disagree.
+- **Tolerance is ±25%, warn-only.** The seeker is estimating a walking route on a
+  map and the question only needs the DIRECTION to be meaningful; trapping them
+  behind a disabled button is worse than a slightly-off vector.
+- **The lifecycle contradiction is fixed.** `pendingThermometer` now mirrors
+  `GamePlayView.thermometerAwaitingLine` exactly — pending question first, else
+  the latest answered thermometer still missing a vector — so the "Open map"
+  prompt can no longer lead to a map with no panel on it.
+- **BUG-005's post-ask "set the line on the Map tab" hint** now only applies to a
+  re-ask; the normal path places points before asking, so there is nothing left
+  to nag about.
+- TDD: new `useThermometerDraft.spec.ts` (23: staging, completeness, tab-switch
+  persistence, clear-vs-discard, re-stage semantics, span measurement, and the
+  tolerance helpers at/inside/outside the boundary and against zero/negative
+  targets), new `SeekerThermoDraft.spec.ts` (10: questions-tab panel, disabled
+  until complete, ask-with-vector, draft cleared, cancel, distance + warning),
+  `MapPanel.spec.ts` (+14: target/measured readout, tolerance warning both ways,
+  answered-question panel + send, staged-question lifecycle),
+  `questionStore.spec.ts` (+5: ask-with-vector, atomicity on rejection),
+  `useQuestionCurseSync.spec.ts` (+5: paired emit, order, no-vector case,
+  rejected ask emits nothing, remote round trip),
+  `GamePlaySeekerThermoPrompt.spec.ts` (+2: silent for a staged question and for
+  one asked with its vector). Full suite: 76 files / 1806 tests green.
 
 ---
 
@@ -5172,8 +5216,8 @@ not just layer count).
 | 13: Backend & Infrastructure   | 11      | 0        | 11        |
 | 14: Live Shared Map            | 9       | 9        | 0         |
 | 15: Host Admin                 | 1       | 1        | 0         |
-| 16: Thermometer Question Flow  | 5       | 1        | 4         |
-| **Total**                      | **91**  | **72**   | **19**    |
+| 16: Thermometer Question Flow  | 5       | 2        | 3         |
+| **Total**                      | **91**  | **73**   | **18**    |
 
 ---
 

@@ -6,6 +6,7 @@ import MapPanel from '../MapPanel.vue'
 import { useSync, __resetSyncSession } from '@/composables/useSync'
 import { __resetQuestionCurseSync } from '@/composables/useQuestionCurseSync'
 import { useVectorShades, __resetVectorShades } from '@/composables/useVectorShades'
+import { __resetThermometerDraft } from '@/composables/useThermometerDraft'
 import { useGameStore, GamePhase } from '@/stores/gameStore'
 import { useQuestionStore } from '@/stores/questionStore'
 import { QUARTER_MILE_M } from '@/services/sync/protocol'
@@ -57,6 +58,12 @@ vi.mock('../BaseMap.vue', () => ({
     /><button
       data-testid="map-drop-two-pins"
       @click="$emit('tempPinsChange', [{ lat: 36.12, lng: -97.07 }, { lat: 36.13, lng: -97.07 }])"
+    /><button
+      data-testid="map-drop-near-pins"
+      @click="$emit('tempPinsChange', [{ lat: 36.12, lng: -97.07 }, { lat: 36.1272408, lng: -97.07 }])"
+    /><button
+      data-testid="map-drop-far-pins"
+      @click="$emit('tempPinsChange', [{ lat: 36.12, lng: -97.07 }, { lat: 36.20, lng: -97.07 }])"
     /></div>`,
     // MapPanel calls baseMap.clearTempPins() via a template ref; the real one
     // drops the temp pins and emits an empty tempPinsChange. Mirror that.
@@ -98,6 +105,7 @@ describe('MapPanel (MAP-004)', () => {
     __resetSyncSession()
     __resetQuestionCurseSync()
     __resetVectorShades()
+    __resetThermometerDraft()
     geoState.position = null
     geoState.error = null
   })
@@ -106,6 +114,7 @@ describe('MapPanel (MAP-004)', () => {
     __resetSyncSession()
     __resetQuestionCurseSync()
     __resetVectorShades()
+    __resetThermometerDraft()
   })
 
   it('shows the zone sheet with an empty state initially', () => {
@@ -582,6 +591,234 @@ describe('MapPanel (MAP-004)', () => {
 
     // Still in placement mode, so the seeker can drop fresh pins right away.
     expect(screen.getByTestId('base-map-stub')).toHaveAttribute('data-placement', 'true')
+  })
+
+  // ── THERMO-002: distance feedback + lifecycle ────────────────────────────
+  // The seeker is asked to travel a specific distance, so the panel has to show
+  // how far apart the placed pins actually are. Warn-but-allow: GPS slop and
+  // judgment calls are real, so an out-of-tolerance span is flagged, never
+  // blocked.
+
+  function seekerWithPendingThermo(id = 'thermometer-0.5-miles') {
+    const sync = useSync()
+    sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+    const questions = useQuestionStore()
+    questions.askQuestion(id)
+    return questions
+  }
+
+  it('shows the target travel distance for the pending thermometer question', async () => {
+    seekerWithPendingThermo()
+    render(MapPanel)
+    await nextTick()
+
+    expect(screen.getByTestId('thermo-target')).toHaveTextContent('0.5 mi')
+  })
+
+  it('reports the live distance between the placed pins', async () => {
+    seekerWithPendingThermo()
+    render(MapPanel)
+    await nextTick()
+
+    // No pins yet → nothing to measure.
+    expect(screen.queryByTestId('thermo-measured')).not.toBeInTheDocument()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+    await nextTick()
+
+    // ~804 m apart ≈ 0.5 mi, the target for this question.
+    expect(screen.getByTestId('thermo-measured')).toHaveTextContent('0.5 mi')
+  })
+
+  it('does not warn when the placed span is within tolerance of the target', async () => {
+    seekerWithPendingThermo()
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+    await nextTick()
+
+    expect(screen.queryByTestId('thermo-distance-warning')).not.toBeInTheDocument()
+    expect(screen.getByTestId('thermo-send-btn')).toBeEnabled()
+  })
+
+  it('warns when the placed span is far from the target, but still allows sending', async () => {
+    const questions = seekerWithPendingThermo()
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    await fireEvent.click(screen.getByTestId('map-drop-far-pins'))
+    await nextTick()
+
+    // ~8.9 km against a 0.5 mi (~805 m) target — clearly out of tolerance.
+    expect(screen.getByTestId('thermo-distance-warning')).toBeInTheDocument()
+    // Warn-but-allow: the seeker keeps control.
+    const send = screen.getByTestId('thermo-send-btn')
+    expect(send).toBeEnabled()
+
+    await fireEvent.click(send)
+    expect(questions.pendingQuestion?.thermometerVector).toEqual({
+      start: { lat: 36.12, lng: -97.07 },
+      end: { lat: 36.2, lng: -97.07 },
+    })
+  })
+
+  it('drops the warning once the pins are moved back within tolerance', async () => {
+    seekerWithPendingThermo()
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    await fireEvent.click(screen.getByTestId('map-drop-far-pins'))
+    await nextTick()
+    expect(screen.getByTestId('thermo-distance-warning')).toBeInTheDocument()
+
+    // Dragging the end pin closer re-measures live.
+    await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+    await nextTick()
+    expect(screen.queryByTestId('thermo-distance-warning')).not.toBeInTheDocument()
+  })
+
+  // The prompt in GamePlayView nags the seeker about an ANSWERED thermometer
+  // that never got a vector, and the store supports stamping one — but the panel
+  // used to require the question still be pending, so "Open map" led to a map
+  // with no tool on it. The two must agree.
+  it('still offers the panel for an answered thermometer that never got a vector', async () => {
+    const questions = seekerWithPendingThermo()
+    questions.answerQuestion('thermometer-0.5-miles', 'Hotter')
+
+    render(MapPanel)
+    await nextTick()
+
+    expect(screen.getByTestId('thermo-panel')).toBeInTheDocument()
+  })
+
+  it('sends a vector for an answered thermometer question', async () => {
+    const questions = seekerWithPendingThermo()
+    questions.answerQuestion('thermometer-0.5-miles', 'Hotter')
+
+    render(MapPanel)
+    await nextTick()
+
+    await fireEvent.click(screen.getByTestId('thermo-place-btn'))
+    await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+    await fireEvent.click(screen.getByTestId('thermo-send-btn'))
+    await nextTick()
+
+    const answered = questions.askedQuestions.find((q) => q.questionId === 'thermometer-0.5-miles')
+    expect(answered?.thermometerVector).toEqual({
+      start: { lat: 36.12, lng: -97.07 },
+      end: { lat: 36.1272408, lng: -97.07 },
+    })
+  })
+
+  // THERMO-002: the seeker confirms a thermometer question in the modal, which
+  // STAGES it and routes here. The question is not asked until the points are
+  // submitted, so the ask and the vector reach the hider together.
+  describe('staged thermometer question (THERMO-002)', () => {
+    function seekerStaging(id = 'thermometer-0.5-miles') {
+      const sync = useSync()
+      sync.self.value = { id: 's1', name: 'Sue', role: 'seeker', isHost: false, connected: true }
+      return render(MapPanel, { props: { autoPlaceVector: id } })
+    }
+
+    it('opens the panel for a staged question that has not been asked yet', async () => {
+      const questions = useQuestionStore()
+      seekerStaging()
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-panel')).toBeInTheDocument()
+      // Nothing has been asked — the hider knows nothing yet.
+      expect(questions.hasPendingQuestion).toBe(false)
+    })
+
+    it('arms placement immediately so the first tap drops a pin', async () => {
+      seekerStaging()
+      await nextTick()
+
+      expect(screen.getByTestId('base-map-stub')).toHaveAttribute('data-placement', 'true')
+    })
+
+    it('shows the staged question target distance', async () => {
+      seekerStaging('thermometer-0.2-miles')
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-target')).toHaveTextContent('0.2 mi')
+    })
+
+    it('asks the question and attaches the vector in one submit', async () => {
+      const questions = useQuestionStore()
+      seekerStaging()
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+      await fireEvent.click(screen.getByTestId('thermo-send-btn'))
+      await nextTick()
+
+      expect(questions.pendingQuestion?.questionId).toBe('thermometer-0.5-miles')
+      expect(questions.pendingQuestion?.thermometerVector).toEqual({
+        start: { lat: 36.12, lng: -97.07 },
+        end: { lat: 36.1272408, lng: -97.07 },
+      })
+    })
+
+    it('cannot submit a staged question until both points are placed', async () => {
+      const questions = useQuestionStore()
+      seekerStaging()
+      await nextTick()
+
+      expect(screen.getByTestId('thermo-send-btn')).toBeDisabled()
+
+      await fireEvent.click(screen.getByTestId('map-drop-pin')) // only a start pin
+      await nextTick()
+      expect(screen.getByTestId('thermo-send-btn')).toBeDisabled()
+      expect(questions.hasPendingQuestion).toBe(false)
+    })
+
+    it('warns on an out-of-tolerance span but still submits', async () => {
+      const questions = useQuestionStore()
+      seekerStaging()
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('map-drop-far-pins'))
+      await nextTick()
+      expect(screen.getByTestId('thermo-distance-warning')).toBeInTheDocument()
+
+      await fireEvent.click(screen.getByTestId('thermo-send-btn'))
+      await nextTick()
+      expect(questions.pendingQuestion?.questionId).toBe('thermometer-0.5-miles')
+    })
+
+    it('abandons the staged question without asking it', async () => {
+      const questions = useQuestionStore()
+      seekerStaging()
+      await nextTick()
+
+      await fireEvent.click(screen.getByTestId('map-drop-near-pins'))
+      await fireEvent.click(screen.getByTestId('thermo-cancel-btn'))
+      await nextTick()
+
+      expect(questions.hasPendingQuestion).toBe(false)
+      expect(screen.queryByTestId('thermo-panel')).not.toBeInTheDocument()
+    })
+  })
+
+  it('does not offer the panel once the answered question already has a vector', async () => {
+    const questions = seekerWithPendingThermo()
+    questions.setThermometerVector(
+      'thermometer-0.5-miles',
+      { lat: 36.12, lng: -97.07 },
+      { lat: 36.1272408, lng: -97.07 },
+    )
+    questions.answerQuestion('thermometer-0.5-miles', 'Hotter')
+
+    render(MapPanel)
+    await nextTick()
+
+    expect(screen.queryByTestId('thermo-panel')).not.toBeInTheDocument()
   })
 
   // ── Radius shader (MAP-010) ──

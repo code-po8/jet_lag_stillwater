@@ -329,6 +329,82 @@ describe('useQuestionCurseSync (MULTI-003b-2)', () => {
     expect(questions.pendingQuestion?.thermometerVector).toEqual({ start, end })
   })
 
+  // THERMO-002: asking with the vector attached. On the wire this stays two
+  // existing events (question.asked + question.vector) rather than a new message
+  // shape — the server's replay list and the hider's inbound handling are
+  // unchanged. What matters is that the vector goes out in the SAME turn as the
+  // ask, so the hider never sees a thermometer question they can't answer.
+  it('emits the ask and the vector together when asking with a vector', () => {
+    enterRoom()
+    const sync = useSync()
+    const sent: Array<{ kind: string; payload: unknown }> = []
+    sync.sendGameEvent = (kind, payload) => sent.push({ kind, payload })
+
+    const questions = useQuestionStore()
+    const bridge = useQuestionCurseSync()
+    bridge.askQuestion(THERMO_Q, { start, end })
+
+    expect(sent).toEqual([
+      { kind: 'question.asked', payload: { questionId: THERMO_Q } },
+      { kind: 'question.vector', payload: { questionId: THERMO_Q, start, end } },
+    ])
+    expect(questions.pendingQuestion?.thermometerVector).toEqual({ start, end })
+  })
+
+  it('emits the vector after the ask, so the hider has the question to stamp', () => {
+    enterRoom()
+    const sync = useSync()
+    const sent: string[] = []
+    sync.sendGameEvent = (kind) => sent.push(kind)
+
+    const bridge = useQuestionCurseSync()
+    bridge.askQuestion(THERMO_Q, { start, end })
+
+    // Order is load-bearing: a vector for an unknown question is dropped.
+    expect(sent).toEqual(['question.asked', 'question.vector'])
+  })
+
+  it('emits only the ask when no vector is supplied', () => {
+    enterRoom()
+    const sync = useSync()
+    const sent: string[] = []
+    sync.sendGameEvent = (kind) => sent.push(kind)
+
+    const bridge = useQuestionCurseSync()
+    bridge.askQuestion(THERMO_Q)
+
+    expect(sent).toEqual(['question.asked'])
+  })
+
+  it('emits nothing when an ask-with-vector is rejected by the store', () => {
+    enterRoom()
+    const sync = useSync()
+    const sent: string[] = []
+    sync.sendGameEvent = (kind) => sent.push(kind)
+
+    const questions = useQuestionStore()
+    const bridge = useQuestionCurseSync()
+    questions.askQuestion(RADAR_Q) // occupies the single pending slot
+    sent.length = 0
+
+    const res = bridge.askQuestion(THERMO_Q, { start, end })
+
+    expect(res.success).toBe(false)
+    expect(sent).toEqual([])
+  })
+
+  it('round-trips an ask-with-vector to the remote (hider) store', () => {
+    const questions = useQuestionStore()
+    const bridge = useQuestionCurseSync()
+
+    // As the hider would receive them, in wire order.
+    bridge.applyRemoteEvent('question.asked', { questionId: THERMO_Q })
+    bridge.applyRemoteEvent('question.vector', { questionId: THERMO_Q, start, end })
+
+    expect(questions.pendingQuestion?.questionId).toBe(THERMO_Q)
+    expect(questions.pendingQuestion?.thermometerVector).toEqual({ start, end })
+  })
+
   it('does NOT emit the vector when offline (no room)', () => {
     const sync = useSync()
     const sent: unknown[] = []

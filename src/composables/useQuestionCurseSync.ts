@@ -83,10 +83,30 @@ function createQuestionCurseSync() {
   }
 
   // ── Local action wrappers (call these instead of the raw store actions) ──
-  function askQuestion(questionId: string) {
+  /**
+   * Ask a question, optionally with a thermometer travel vector already placed
+   * (THERMO-002).
+   *
+   * On the wire this stays TWO existing events rather than a new message shape:
+   * `question.asked` followed by `question.vector`. The server's replay list and
+   * the hider's inbound handling are unchanged, and the order is load-bearing —
+   * a vector naming a question the remote store hasn't created yet is dropped.
+   * What changes is that both go out in the same turn, so the hider never sees a
+   * thermometer question without the points needed to answer it.
+   */
+  function askQuestion(questionId: string, thermometerVector?: { start: LatLng; end: LatLng }) {
     const askedFrom = ownAskedFrom()
-    const res = questions.askQuestion(questionId, askedFrom)
-    if (res.success) emit('question.asked', { questionId, ...(askedFrom ? { askedFrom } : {}) })
+    const res = questions.askQuestion(questionId, askedFrom, thermometerVector)
+    if (res.success) {
+      emit('question.asked', { questionId, ...(askedFrom ? { askedFrom } : {}) })
+      if (thermometerVector) {
+        emit('question.vector', {
+          questionId,
+          start: thermometerVector.start,
+          end: thermometerVector.end,
+        })
+      }
+    }
     return res
   }
   /**

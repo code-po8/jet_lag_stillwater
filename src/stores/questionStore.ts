@@ -188,8 +188,21 @@ export const useQuestionStore = defineStore('questions', () => {
    * `askedFrom` (MAP-009) is the asking seeker's ask-time GPS position, recorded
    * on the pending question so the hider's map can pin where the answer was
    * measured from. Optional — offline/single-device asks simply omit it.
+   *
+   * `thermometerVector` (THERMO-002) is the seeker's start/end travel pins for a
+   * thermometer question. Passing it here — rather than stamping it afterwards
+   * with `setThermometerVector` — means the question is never briefly visible to
+   * the hider without the points they need in order to answer it. Both are
+   * applied atomically: a rejected ask stamps neither.
    */
-  function askQuestion(questionId: string, askedFrom?: { lat: number; lng: number }): ActionResult {
+  function askQuestion(
+    questionId: string,
+    askedFrom?: { lat: number; lng: number },
+    thermometerVector?: {
+      start: { lat: number; lng: number }
+      end: { lat: number; lng: number }
+    },
+  ): ActionResult {
     // Check if a question is already pending
     if (pendingQuestion.value !== null) {
       return { success: false, error: 'A question is already pending' }
@@ -221,6 +234,7 @@ export const useQuestionStore = defineStore('questions', () => {
       askedAt: new Date(),
       vetoed: false,
       ...(askedFrom ? { askedFrom } : {}),
+      ...(thermometerVector ? { thermometerVector } : {}),
     }
 
     return {

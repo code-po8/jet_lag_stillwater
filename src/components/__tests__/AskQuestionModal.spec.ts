@@ -113,14 +113,21 @@ describe('AskQuestionModal', () => {
       expect(onCancel).toHaveBeenCalled()
     })
 
-    // BUG-005 (issue #37): a thermometer question can't be answered until the
-    // seeker sets the travel line on the Map tab. The generic "waiting for the
-    // hider" text left them with no idea a second step existed.
-    it('tells the seeker to set the line on the map after asking a thermometer', async () => {
+    // BUG-005 (issue #37) told the seeker, AFTER asking, that a travel line was
+    // still needed on the Map tab. THERMO-002 removes the need for that nag: the
+    // points are placed BEFORE the question is asked, so confirming here routes
+    // to the map instead of asking and then explaining. A re-ask still goes
+    // straight through, and still carries the hint.
+    it('tells the seeker to set the line on the map after RE-asking a thermometer', async () => {
       const thermo = ALL_QUESTIONS.find((q) => q.categoryId === 'thermometer')!
-      render(AskQuestionModal, { props: { question: thermo } })
+      const store = useQuestionStore()
+      // A re-ask requires the question to have been asked and answered already.
+      store.askQuestion(thermo.id)
+      store.answerQuestion(thermo.id, 'Hotter')
 
-      await fireEvent.click(screen.getByRole('button', { name: /ask/i }))
+      render(AskQuestionModal, { props: { question: thermo, isReask: true } })
+
+      await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
       await nextTick()
 
       expect(screen.getByTestId('ask-confirmation')).toHaveTextContent(/map tab/i)
@@ -195,6 +202,41 @@ describe('AskQuestionModal', () => {
           questionId: 'thermometer-0.2-miles',
           travelDistanceMeters: thermo.travelDistanceMeters,
         })
+      })
+
+      // THERMO-002: the vector is part of the question. Confirming here only
+      // sends the seeker to the map to place points — the question is not asked
+      // until they submit those points, so the hider is never alerted to a
+      // thermometer question with nothing on it.
+      it('does NOT ask the question yet — placing points comes first', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(store.hasPendingQuestion).toBe(false)
+        expect(store.pendingQuestion).toBeNull()
+      })
+
+      it('does not emit asked for a deferred thermometer confirm', async () => {
+        const onAsked = vi.fn()
+        render(AskQuestionModal, { props: { question: thermo, onAsked } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onAsked).not.toHaveBeenCalled()
+      })
+
+      it('asks a NON-thermometer question immediately, as before', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: testQuestion } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(store.pendingQuestion?.questionId).toBe(testQuestion.id)
       })
 
       it('does not emit placeVector for a non-thermometer question', async () => {

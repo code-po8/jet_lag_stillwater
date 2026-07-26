@@ -318,6 +318,64 @@ describe('questionStore actions', () => {
     })
   })
 
+  // THERMO-002: the vector is part of the question, not a follow-up. Asking with
+  // it attached means the hider's very first sight of the question already has
+  // the travel arrow on it, instead of a bare "?" pin they can't answer.
+  describe('askQuestion with a thermometer vector (THERMO-002)', () => {
+    const THERMO_Q = 'thermometer-0.5-miles'
+    const start = { lat: 36.12, lng: -97.07 }
+    const end = { lat: 36.13, lng: -97.06 }
+
+    it('stamps the vector on the pending question at ask time', () => {
+      const store = useQuestionStore()
+
+      const result = store.askQuestion(THERMO_Q, undefined, { start, end })
+
+      expect(result.success).toBe(true)
+      expect(store.pendingQuestion?.thermometerVector).toEqual({ start, end })
+    })
+
+    it('carries both the ask position and the vector together', () => {
+      const store = useQuestionStore()
+      const askedFrom = { lat: 36.1, lng: -97.05 }
+
+      store.askQuestion(THERMO_Q, askedFrom, { start, end })
+
+      expect(store.pendingQuestion?.askedFrom).toEqual(askedFrom)
+      expect(store.pendingQuestion?.thermometerVector).toEqual({ start, end })
+    })
+
+    it('leaves the vector unset when none is supplied', () => {
+      const store = useQuestionStore()
+
+      store.askQuestion(THERMO_Q)
+
+      expect(store.pendingQuestion?.thermometerVector).toBeUndefined()
+    })
+
+    it('does not stamp a vector when the ask is rejected', () => {
+      const store = useQuestionStore()
+      store.askQuestion('radar-0.5-miles')
+
+      // A question is already pending, so this ask fails outright.
+      const result = store.askQuestion(THERMO_Q, undefined, { start, end })
+
+      expect(result.success).toBe(false)
+      expect(store.pendingQuestion?.questionId).toBe('radar-0.5-miles')
+      expect(store.pendingQuestion?.thermometerVector).toBeUndefined()
+    })
+
+    it('survives through to the answered record', () => {
+      const store = useQuestionStore()
+      store.askQuestion(THERMO_Q, undefined, { start, end })
+
+      store.answerQuestion(THERMO_Q, 'Hotter')
+
+      const answered = store.askedQuestions.find((q) => q.questionId === THERMO_Q)
+      expect(answered?.thermometerVector).toEqual({ start, end })
+    })
+  })
+
   describe('setThermometerVector (issue #29)', () => {
     const THERMO_Q = 'thermometer-0.5-miles'
     const start = { lat: 36.12, lng: -97.07 }

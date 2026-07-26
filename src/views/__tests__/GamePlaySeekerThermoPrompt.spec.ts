@@ -154,6 +154,40 @@ describe('seeker thermometer prompt (BUG-005)', () => {
     expect(screen.getByTestId('map-panel-stub')).toHaveAttribute('data-auto-place', '')
   })
 
+  // THERMO-002: confirming a thermometer question in the modal stages it and
+  // routes to the map WITHOUT asking. Nothing is pending yet, so the prompt —
+  // which nags about a question already sent to the hider — must stay quiet.
+  it('does not prompt for a staged question that has not been asked', async () => {
+    enterRoomSeeking('seeker')
+    const questions = useQuestionStore()
+    render(GamePlayView)
+
+    // Simulate the modal's placeVector: routed to the map, nothing asked.
+    await fireEvent.click(screen.getByTestId('nav-tab-map'))
+    await nextTick()
+
+    expect(questions.hasPendingQuestion).toBe(false)
+    expect(screen.queryByTestId('thermo-line-prompt')).toBeNull()
+    expect(screen.queryByTestId('nav-badge-map')).toBeNull()
+  })
+
+  // A question asked WITH its vector attached (the THERMO-002 path) is complete
+  // on arrival, so it must never trigger the "set your points" prompt.
+  it('never prompts for a question asked with its vector attached', async () => {
+    enterRoomSeeking('seeker')
+    const questions = useQuestionStore()
+    render(GamePlayView)
+
+    questions.askQuestion(THERMO_Q, undefined, {
+      start: { lat: 36.12, lng: -97.07 },
+      end: { lat: 36.13, lng: -97.06 },
+    })
+    await nextTick()
+
+    expect(screen.queryByTestId('thermo-line-prompt')).toBeNull()
+    expect(screen.queryByTestId('nav-badge-map')).toBeNull()
+  })
+
   it('clears the prompt and the badge once the vector is sent', async () => {
     enterRoomSeeking('seeker')
     const questions = useQuestionStore()
