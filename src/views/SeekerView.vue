@@ -25,6 +25,15 @@ const props = withDefaults(
   },
 )
 
+const emit = defineEmits<{
+  /**
+   * A thermometer question was asked and now needs its travel vector
+   * (THERMO-001). Bubbled up from `AskQuestionModal` so `GamePlayView` — which
+   * owns the tab state — can switch to the Map tab with the placement tool armed.
+   */
+  placeVector: [{ questionId: string }]
+}>()
+
 const gameStore = useGameStore()
 const questionStore = useQuestionStore()
 const cardStore = useCardStore()
@@ -97,6 +106,18 @@ function handleModalClose() {
  */
 function handleQuestionAsked() {
   // Modal will stay open in answer mode
+}
+
+/**
+ * A thermometer question was asked (THERMO-001). Close the modal so the map is
+ * visible and hand the question id up to `GamePlayView`, which switches tabs and
+ * arms the placement tool. The question stays pending — the seeker returns to it
+ * through the thermo prompt once the vector is sent.
+ */
+function handlePlaceVector({ questionId }: { questionId: string }) {
+  selectedQuestion.value = null
+  isReaskMode.value = false
+  emit('placeVector', { questionId })
 }
 
 /**
@@ -317,6 +338,7 @@ function handleCurseActivationCancel() {
       @answered="handleQuestionAnswered"
       @remote-answered="handleRemoteAnswered"
       @card-draw="handleCardDraw"
+      @place-vector="handlePlaceVector"
     />
 
     <!-- Card Draw Modal -->

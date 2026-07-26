@@ -7,6 +7,7 @@
 
 import type { Question } from '../types/question'
 import { QuestionCategoryId, GameSize } from '../types/question'
+import { toMeters } from '../utils/distanceUnits'
 
 /**
  * All game sizes constant for convenience
@@ -356,7 +357,7 @@ export const RADAR_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Radar,
     subcategory: 'distance',
     availableIn: ALL_SIZES,
-    instructions: 'Tweaked from original (Google Maps doesn\'t do 100ths)',
+    instructions: "Tweaked from original (Google Maps doesn't do 100ths)",
   },
   {
     id: 'radar-0.5-miles',
@@ -425,8 +426,28 @@ export const RADAR_QUESTIONS: Question[] = [
 ]
 
 /**
+ * Build the shared thermometer instructions for a given travel distance
+ * (THERMO-001). Every thermometer question plays identically apart from the
+ * distance, so the briefing copy is generated rather than repeated five times —
+ * and it always agrees with `travelDistanceMeters` because both come from the
+ * same `miles` argument.
+ */
+function thermometerInstructions(miles: number): string {
+  return (
+    `Pick a start point and an end point about ${miles} ${miles === 1 ? 'mile' : 'miles'} ` +
+    `apart on the map, then travel that way. The hider answers whether you ended up ` +
+    `hotter (closer to them) or colder (farther away), which rules out one half of the map.`
+  )
+}
+
+/**
  * Thermometer Questions
  * Format: "After traveling _, am I hotter or colder?"
+ *
+ * `travelDistanceMeters` is the numeric twin of the distance stated in `text`
+ * (THERMO-001) — the map compares the seeker's placed start→end span against it,
+ * and the question tile badges it. Both are derived from the same `miles` value
+ * below so the prose and the number cannot drift apart.
  */
 export const THERMOMETER_QUESTIONS: Question[] = [
   {
@@ -436,6 +457,8 @@ export const THERMOMETER_QUESTIONS: Question[] = [
     subcategory: 'distance',
     availableIn: ALL_SIZES,
     isStillwaterCustom: true,
+    travelDistanceMeters: toMeters(0.2, 'miles'),
+    instructions: thermometerInstructions(0.2),
   },
   {
     id: 'thermometer-0.5-miles',
@@ -443,6 +466,8 @@ export const THERMOMETER_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Thermometer,
     subcategory: 'distance',
     availableIn: ALL_SIZES,
+    travelDistanceMeters: toMeters(0.5, 'miles'),
+    instructions: thermometerInstructions(0.5),
   },
   {
     id: 'thermometer-3-miles',
@@ -450,6 +475,8 @@ export const THERMOMETER_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Thermometer,
     subcategory: 'distance',
     availableIn: ALL_SIZES,
+    travelDistanceMeters: toMeters(3, 'miles'),
+    instructions: thermometerInstructions(3),
   },
   {
     id: 'thermometer-10-miles',
@@ -457,6 +484,8 @@ export const THERMOMETER_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Thermometer,
     subcategory: 'distance',
     availableIn: MEDIUM_AND_LARGE,
+    travelDistanceMeters: toMeters(10, 'miles'),
+    instructions: thermometerInstructions(10),
   },
   {
     id: 'thermometer-50-miles',
@@ -464,6 +493,8 @@ export const THERMOMETER_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Thermometer,
     subcategory: 'distance',
     availableIn: LARGE_ONLY,
+    travelDistanceMeters: toMeters(50, 'miles'),
+    instructions: thermometerInstructions(50),
   },
 ]
 
@@ -511,7 +542,8 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: ALL_SIZES,
-    instructions: 'Tallest from your current perspective/sightline. Must include top and both sides. The top must be in the top 1/2 of the frame',
+    instructions:
+      'Tallest from your current perspective/sightline. Must include top and both sides. The top must be in the top 1/2 of the frame',
   },
   {
     id: 'photo-any-building-from-station',
@@ -519,7 +551,8 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: ALL_SIZES,
-    instructions: 'Must stand directly outside transit station entrance. If multiple entrances, you may choose. Must include roof, both sides, with the top of building in top 1/2 of frame',
+    instructions:
+      'Must stand directly outside transit station entrance. If multiple entrances, you may choose. Must include roof, both sides, with the top of building in top 1/2 of frame',
   },
 
   // Medium and Large game sizes
@@ -529,7 +562,8 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: MEDIUM_AND_LARGE,
-    instructions: 'Tallest from your perspective/sightline. Must stand directly outside transit station entrance. If multiple entrances, you may choose. Must include roof, both sides, with the top of building in top 1/2 of frame',
+    instructions:
+      'Tallest from your perspective/sightline. Must stand directly outside transit station entrance. If multiple entrances, you may choose. Must include roof, both sides, with the top of building in top 1/2 of frame',
   },
   {
     id: 'photo-trace-street',
@@ -561,7 +595,7 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: MEDIUM_AND_LARGE,
-    instructions: 'Must include a 5\' x 5\' section with three distinct elements',
+    instructions: "Must include a 5' x 5' section with three distinct elements",
   },
   {
     id: 'photo-park',
@@ -569,7 +603,7 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: MEDIUM_AND_LARGE,
-    instructions: 'No zoom, phone perpendicular to ground. Must stand 5\' from any obstruction',
+    instructions: "No zoom, phone perpendicular to ground. Must stand 5' from any obstruction",
   },
   {
     id: 'photo-grocery-aisle',
@@ -585,7 +619,7 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: MEDIUM_AND_LARGE,
-    instructions: 'Must include a 5\' x 5\' section with three distinct elements',
+    instructions: "Must include a 5' x 5' section with three distinct elements",
   },
 
   // Large game size only
@@ -595,7 +629,8 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: LARGE_ONLY,
-    instructions: 'Must be continuous, including 5 turns, no doubling back. Send N-S oriented. Streets must appear on mapping app',
+    instructions:
+      'Must be continuous, including 5 turns, no doubling back. Send N-S oriented. Streets must appear on mapping app',
   },
   {
     id: 'photo-tallest-mountain-from-station',
@@ -603,7 +638,8 @@ export const PHOTO_QUESTIONS: Question[] = [
     categoryId: QuestionCategoryId.Photo,
     subcategory: 'general',
     availableIn: LARGE_ONLY,
-    instructions: 'Tallest from your perspective/sightline. Max 3x zoom. Top of mountain must be in top 1/2 of frame',
+    instructions:
+      'Tallest from your perspective/sightline. Max 3x zoom. Top of mountain must be in top 1/2 of frame',
   },
   {
     id: 'photo-biggest-body-of-water',
@@ -714,14 +750,14 @@ export const ALL_QUESTIONS: Question[] = [
  * Get all questions for a specific game size
  */
 export function getQuestionsForGameSize(gameSize: GameSize): Question[] {
-  return ALL_QUESTIONS.filter(q => q.availableIn.includes(gameSize))
+  return ALL_QUESTIONS.filter((q) => q.availableIn.includes(gameSize))
 }
 
 /**
  * Get questions by category
  */
 export function getQuestionsByCategory(categoryId: QuestionCategoryId): Question[] {
-  return ALL_QUESTIONS.filter(q => q.categoryId === categoryId)
+  return ALL_QUESTIONS.filter((q) => q.categoryId === categoryId)
 }
 
 /**
@@ -729,10 +765,10 @@ export function getQuestionsByCategory(categoryId: QuestionCategoryId): Question
  */
 export function getQuestionsByCategoryAndGameSize(
   categoryId: QuestionCategoryId,
-  gameSize: GameSize
+  gameSize: GameSize,
 ): Question[] {
   return ALL_QUESTIONS.filter(
-    q => q.categoryId === categoryId && q.availableIn.includes(gameSize)
+    (q) => q.categoryId === categoryId && q.availableIn.includes(gameSize),
   )
 }
 
@@ -740,12 +776,12 @@ export function getQuestionsByCategoryAndGameSize(
  * Get Stillwater custom questions only
  */
 export function getStillwaterCustomQuestions(): Question[] {
-  return ALL_QUESTIONS.filter(q => q.isStillwaterCustom)
+  return ALL_QUESTIONS.filter((q) => q.isStillwaterCustom)
 }
 
 /**
  * Get question by ID
  */
 export function getQuestionById(id: string): Question | undefined {
-  return ALL_QUESTIONS.find(q => q.id === id)
+  return ALL_QUESTIONS.find((q) => q.id === id)
 }

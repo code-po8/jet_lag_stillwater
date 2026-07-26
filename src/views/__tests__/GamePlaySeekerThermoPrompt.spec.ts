@@ -17,8 +17,14 @@ vi.mock('vue-router', () => ({
 }))
 
 // The map tab pulls in Leaflet; stub it so this spec stays a view-level test.
+// `autoPlaceVector` is surfaced as a data attribute so THERMO-001 can assert the
+// placement tool is armed on arrival, not just that the tab switched.
 vi.mock('@/components/MapPanel.vue', () => ({
-  default: { name: 'MapPanel', template: '<div data-testid="map-panel-stub" />' },
+  default: {
+    name: 'MapPanel',
+    props: { autoPlaceVector: { type: String, default: null } },
+    template: '<div data-testid="map-panel-stub" :data-auto-place="autoPlaceVector ?? \'\'" />',
+  },
 }))
 
 const THERMO_Q = 'thermometer-0.5-miles'
@@ -117,6 +123,35 @@ describe('seeker thermometer prompt (BUG-005)', () => {
     await nextTick()
 
     expect(screen.getByTestId('map-tab')).toBeInTheDocument()
+  })
+
+  // THERMO-001: arriving on the Map tab is not enough — the seeker previously had
+  // to find and press "Place pins" before a tap did anything. The prompt must arm
+  // the placement tool for the specific question it is nagging about.
+  it('arms the placement tool for the pending question when the prompt is used', async () => {
+    enterRoomSeeking('seeker')
+    const questions = useQuestionStore()
+    render(GamePlayView)
+
+    questions.askQuestion(THERMO_Q)
+    await nextTick()
+    await fireEvent.click(screen.getByTestId('thermo-line-prompt-go'))
+    await nextTick()
+
+    expect(screen.getByTestId('map-panel-stub')).toHaveAttribute('data-auto-place', THERMO_Q)
+  })
+
+  it('does not arm the placement tool when the map is opened directly', async () => {
+    enterRoomSeeking('seeker')
+    const questions = useQuestionStore()
+    render(GamePlayView)
+
+    questions.askQuestion(THERMO_Q)
+    await nextTick()
+    await fireEvent.click(screen.getByTestId('nav-tab-map'))
+    await nextTick()
+
+    expect(screen.getByTestId('map-panel-stub')).toHaveAttribute('data-auto-place', '')
   })
 
   it('clears the prompt and the badge once the vector is sent', async () => {

@@ -137,6 +137,77 @@ describe('AskQuestionModal', () => {
       expect(confirmation).not.toHaveTextContent(/map tab/i)
     })
 
+    // THERMO-001: the seeker has to know BEFORE committing that a thermometer
+    // question requires placing a start/end pair on the map — the old modal only
+    // said so afterwards, in the confirmation banner.
+    describe('thermometer pre-ask briefing', () => {
+      let thermo: Question
+
+      beforeEach(() => {
+        thermo = ALL_QUESTIONS.find((q) => q.id === 'thermometer-0.2-miles')!
+      })
+
+      it('explains the start/end requirement before the seeker commits', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        const briefing = screen.getByTestId('thermo-briefing')
+        expect(briefing).toBeInTheDocument()
+        expect(briefing).toHaveTextContent(/start/i)
+        expect(briefing).toHaveTextContent(/end/i)
+      })
+
+      it('states the target travel distance in the briefing', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        expect(screen.getByTestId('thermo-briefing')).toHaveTextContent(/0\.2 mi/i)
+      })
+
+      it('does not show the briefing for non-thermometer questions', () => {
+        render(AskQuestionModal, { props: { question: testQuestion } })
+
+        expect(screen.queryByTestId('thermo-briefing')).not.toBeInTheDocument()
+      })
+
+      it('labels the confirm button so the map step is explicit', () => {
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        expect(screen.getByTestId('ask-confirm-btn')).toHaveTextContent(/map/i)
+      })
+
+      it('still offers Cancel, and cancelling asks nothing', async () => {
+        const store = useQuestionStore()
+        render(AskQuestionModal, { props: { question: thermo } })
+
+        await fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+
+        expect(store.hasPendingQuestion).toBe(false)
+      })
+
+      it('emits placeVector with the question and target distance on confirm', async () => {
+        const onPlaceVector = vi.fn()
+        render(AskQuestionModal, { props: { question: thermo, onPlaceVector } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onPlaceVector).toHaveBeenCalledTimes(1)
+        expect(onPlaceVector).toHaveBeenCalledWith({
+          questionId: 'thermometer-0.2-miles',
+          travelDistanceMeters: thermo.travelDistanceMeters,
+        })
+      })
+
+      it('does not emit placeVector for a non-thermometer question', async () => {
+        const onPlaceVector = vi.fn()
+        render(AskQuestionModal, { props: { question: testQuestion, onPlaceVector } })
+
+        await fireEvent.click(screen.getByTestId('ask-confirm-btn'))
+        await nextTick()
+
+        expect(onPlaceVector).not.toHaveBeenCalled()
+      })
+    })
+
     it('should mark question as pending when Ask button is clicked', async () => {
       const store = useQuestionStore()
       render(AskQuestionModal, {

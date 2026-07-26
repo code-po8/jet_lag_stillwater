@@ -80,6 +80,18 @@ export interface Question {
   isStillwaterCustom?: boolean
   /** Additional instructions or rules for this question */
   instructions?: string
+  /**
+   * Travel distance in meters for a thermometer question (THERMO-001).
+   *
+   * The distance is also stated in `text` ("After traveling 0.2 miles, …"), but
+   * the map needs it as a NUMBER to compare against the seeker's placed start→end
+   * span. Two separate prose regexes used to re-derive it (the map's vector label
+   * and the question tile's badge); this is the single source of truth for both,
+   * and for the tolerance check in THERMO-002.
+   *
+   * Only set on thermometer questions.
+   */
+  travelDistanceMeters?: number
 }
 
 /**

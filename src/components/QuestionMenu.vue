@@ -5,6 +5,7 @@ import { useGameStore, GamePhase } from '@/stores/gameStore'
 import { QUESTION_CATEGORIES, QuestionCategoryId, type Question } from '@/types/question'
 import { ALL_QUESTIONS } from '@/data/questions'
 import { getCategoryColor } from '@/design/colors'
+import { formatMiles } from '@/utils/distanceUnits'
 import {
   getQuestionIcon,
   getCategoryIcon as getCategoryIconDef,
@@ -156,10 +157,17 @@ function reaskFromDetail(event: Event, question: Question) {
  * Get short label for question tile
  */
 function getQuestionShortLabel(question: Question): string {
+  // Thermometer questions carry the distance as a number (THERMO-001) — prefer
+  // it over re-parsing the prose, so the badge, the ask briefing, and the map's
+  // tolerance check all read the same source.
+  if (question.travelDistanceMeters !== undefined) {
+    return formatMiles(question.travelDistanceMeters)
+  }
+
   // Extract key term from question text
   const text = question.text.toLowerCase()
 
-  // Radar/Thermometer distance questions
+  // Radar distance questions (still prose-derived — no numeric field yet)
   const distanceMatch = text.match(/(\d+(?:\.\d+)?)\s*(miles?|mi)/i)
   if (distanceMatch) {
     return `${distanceMatch[1]} mi`

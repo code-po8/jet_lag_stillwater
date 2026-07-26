@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import { useQuestionStore } from '@/stores/questionStore'
 import { useQuestionCurseSync } from '@/composables/useQuestionCurseSync'
 import { getCategoryById, QuestionCategoryId, type Question } from '@/types/question'
+import { formatMiles } from '@/utils/distanceUnits'
 
 interface Props {
   question: Question | null
@@ -22,6 +23,13 @@ const emit = defineEmits<{
   cardDraw: [{ cardsDraw: number; cardsKeep: number }]
   vetoed: [{ questionId: string }]
   randomized: [{ originalQuestionId: string; newQuestionId: string }]
+  /**
+   * A thermometer question was confirmed and now needs its travel vector
+   * (THERMO-001). The parent routes the seeker to the Map tab with the placement
+   * tool already armed for `questionId` — previously the seeker had to find the
+   * Map tab and press "Place pins" themselves, so the vector often never got sent.
+   */
+  placeVector: [{ questionId: string; travelDistanceMeters: number | undefined }]
 }>()
 
 const questionStore = useQuestionStore()
@@ -80,6 +88,24 @@ const displayedQuestion = computed(() => {
 const showAnswerSection = computed(() => {
   return isAlreadyPending.value || showConfirmation.value
 })
+
+// ── Thermometer briefing (THERMO-001) ────────────────────────────────────────
+// A thermometer question isn't complete without a start→end travel vector, but
+// the modal used to mention that only AFTER the seeker committed. Surface the
+// requirement (and the target distance) up front, and label the confirm button
+// so the map step reads as part of asking rather than a surprise follow-up.
+
+const isThermometer = computed(
+  () => displayedQuestion.value?.categoryId === QuestionCategoryId.Thermometer,
+)
+
+/** The question's target travel distance as a short label, e.g. "0.2 mi". */
+const thermoDistanceLabel = computed(() => {
+  const meters = displayedQuestion.value?.travelDistanceMeters
+  return meters === undefined ? null : formatMiles(meters)
+})
+
+const confirmLabel = computed(() => (isThermometer.value ? 'Ask & open map' : 'Ask'))
 
 // Reset state when question changes
 watch(
@@ -152,6 +178,14 @@ function handleAsk() {
       cardsDraw: result.cardsDraw!,
       cardsKeep: result.cardsKeep!,
     })
+    // Hand the seeker straight to the map with the placement tool armed
+    // (THERMO-001) instead of relying on them to act on the text hint above.
+    if (props.question.categoryId === QuestionCategoryId.Thermometer) {
+      emit('placeVector', {
+        questionId: props.question.id,
+        travelDistanceMeters: props.question.travelDistanceMeters,
+      })
+    }
   }
 }
 
@@ -244,6 +278,28 @@ function handleRandomize() {
       <div class="px-6 py-4">
         <p class="mb-4 text-gray-800">{{ displayedQuestion.text }}</p>
 
+        <!--
+          Thermometer briefing (THERMO-001): explain the start/end requirement
+          and the target distance BEFORE the seeker commits, so the map step
+          isn't a surprise discovered after the question is already sent.
+        -->
+        <div
+          v-if="isThermometer && !showAnswerSection"
+          data-testid="thermo-briefing"
+          class="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          <p v-if="displayedQuestion.instructions" class="mb-2">
+            {{ displayedQuestion.instructions }}
+          </p>
+          <p v-if="thermoDistanceLabel" class="font-medium">
+            Target travel distance: {{ thermoDistanceLabel }}
+          </p>
+          <p class="mt-2">
+            Next you'll place a <strong>start</strong> and an <strong>end</strong> point on the map,
+            then send them to the hider.
+          </p>
+        </div>
+
         <!-- Confirmation message -->
         <div
           v-if="confirmationMessage"
@@ -279,10 +335,11 @@ function handleRandomize() {
           </button>
           <button
             type="button"
+            data-testid="ask-confirm-btn"
             class="min-h-11 rounded-md bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700"
             @click="handleAsk"
           >
-            Ask
+            {{ confirmLabel }}
           </button>
         </template>
         <template v-else>

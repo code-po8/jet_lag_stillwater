@@ -4,7 +4,7 @@
  * bus stop to declare a ¼-mile zone (synced via zone.set); everyone sees the
  * declared zone drawn on the map and described in a labeled sheet.
  */
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import BaseMap, {
   type PlayerMarker,
   type BusStop,
@@ -23,11 +23,30 @@ import {
   DISTANCE_UNITS,
   DEFAULT_DISTANCE_UNIT,
   toMeters,
+  formatMiles,
   type DistanceUnit,
 } from '@/utils/distanceUnits'
 import { QUARTER_MILE_M } from '@/services/sync/protocol'
 import { distanceMeters } from '@jet-lag-stillwater/shared'
 import poiGeo from '../assets/map/stillwater-poi.json'
+
+const props = withDefaults(
+  defineProps<{
+    /**
+     * Question id whose thermometer placement tool should be armed on mount
+     * (THERMO-001). Set by `GamePlayView` when the seeker confirms a thermometer
+     * question or taps the thermo prompt, so they land on the map ready to tap
+     * rather than having to find the "Place pins" button first.
+     */
+    autoPlaceVector?: string | null
+  }>(),
+  { autoPlaceVector: null },
+)
+
+const emit = defineEmits<{
+  /** The placement tool has been armed; the parent can drop its request. */
+  vectorPlacementArmed: []
+}>()
 
 const { zone, hasZone, setFromBusStop } = useZone()
 const sync = useSync()
@@ -179,6 +198,30 @@ function toggleThermoTool() {
 
 const canSendThermo = computed(
   () => !!pendingThermometer.value && thermoStart.value !== null && thermoEnd.value !== null,
+)
+
+/**
+ * Arm the placement tool when the parent routes here for a specific thermometer
+ * question (THERMO-001). `immediate` matters: the Map tab is only mounted when
+ * it's the active tab, so by the time this component exists the request has
+ * usually already been made and a change-only watcher would never fire.
+ *
+ * The request is acknowledged upward so it isn't replayed the next time the
+ * seeker opens the map — re-entering placement mode unbidden would clear pins
+ * they had already positioned.
+ */
+watch(
+  () => props.autoPlaceVector,
+  (questionId) => {
+    if (!questionId) return
+    if (pendingThermometer.value?.questionId !== questionId) return
+    freehandActive.value = false
+    radiusActive.value = false
+    lineActive.value = false
+    thermoActive.value = true
+    emit('vectorPlacementArmed')
+  },
+  { immediate: true },
 )
 
 /** Send the placed start→end vector to the hider (broadcasts question.vector). */
@@ -337,8 +380,12 @@ const thermometerVectors = computed<ThermometerVector[]>(() => {
     if (!q.thermometerVector || seen.has(q.questionId)) return
     seen.add(q.questionId)
     const question = questionStore.getQuestionById(q.questionId)
-    // Prefer the question's distance text (e.g. "0.5 miles") for the label.
-    const distance = question?.text.match(/([\d.]+\s*miles?)/i)?.[1]
+    // Label from the question's numeric distance (THERMO-001) rather than a
+    // second prose regex — same source as the tile badge and the ask briefing.
+    const distance =
+      question?.travelDistanceMeters === undefined
+        ? undefined
+        : formatMiles(question.travelDistanceMeters)
     out.push({
       id: q.questionId,
       start: q.thermometerVector.start,
